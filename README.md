@@ -1,59 +1,43 @@
 # TrackGet
 
-A small macOS app that downloads audio with yt-dlp, tags it and saves it to a folder.
+A small GUI for yt-dlp specifically for handling audio allowing tagging,
+ splitting, & trimming.
 
-## Build
+macOS 14 or later on Apple silicon.
 
-Needs the Xcode Command Line Tools (Swift 6) and macOS 14 or later.
+## Install
 
+You will need to disable quarantine on the app be fore you can open it as
+ it's not notarized.
+
+Download & install
 ```sh
-make app      # build build/TrackGet.app
-make run      # build and open
-make install  # copy to /Applications
-make deploy HOST=foo  # build and install on another Mac over ssh
+curl -LO https://github.com/decantr/trackget/releases/latest/download/TrackGet.zip
+ditto -x -k TrackGet.zip /Applications && rm TrackGet.zip
 ```
 
-## Tools
+Allow a browser downloaded install to open.
+```sh
+xattr -dr com.apple.quarantine /Applications/TrackGet.app
+```
 
-On first launch the app downloads its own tools to
-`~/Library/Application Support/trackget/bin`. It does not use brew.
-
-| Tool | Version | Update |
-|---|---|---|
-| yt-dlp | latest folder build (SHA-256 checked) | checked on launch, re-downloaded with the toolbar button |
-| ffmpeg, ffprobe | 9.0.2 (pinned, SHA-256 checked) | change `Tools.swift` |
-| deno | latest at install | delete it to reinstall |
-
-To reinstall all tools, delete the `bin` folder and launch the app again.
+On first launch it downloads the depenecies (yt-dlp, ffmpeg, & deno) to
+`~/Library/Application Support/trackget/bin`. It never uses brew. Delete that
+folder to reinstall them.
 
 ## Development
 
-Tools are managed with [mise](https://mise.jdx.dev) (`actionlint`). Swift comes from Xcode.
+Needs Xcode (for Swift Testing) and [mise](https://mise.jdx.dev).
 
 ```sh
-make bootstrap  # install mise tools and resolve packages
-make test       # needs Xcode, which ships Swift Testing
-make lint       # check the GitHub workflows
-make icon       # rebuild Resources/AppIcon.icns after editing AppIcon.svg
+make bootstrap         # install mise tools and resolve packages
+make run               # build and open
+make test
+make lint              # check the GitHub workflows
+make deploy HOST=mini  # build and install on another Mac over ssh
+make icon              # rebuild the icon after editing Resources/AppIcon.svg
 ```
-
-## Releasing
-
-Push a signed tag on a signed commit:
-
-```sh
-git tag -s v0.1.0 -m v0.1.0
-git push origin v0.1.0
-```
-
-The release workflow tests, builds and publishes `TrackGet.zip` with its SHA-256.
-The app offers the update only when GitHub shows the tagged commit as verified.
 
 ## License
 
-Copyright (C) 2026 Shaw
-
-This program is free software: you can redistribute it and/or modify it under
-the terms of the GNU General Public License as published by the Free Software
-Foundation, either version 3 of the License, or (at your option) any later
-version. See [LICENSE](LICENSE).
+Copyright (C) 2026 Shaw. GPL-3.0-or-later, see [LICENSE](LICENSE).
