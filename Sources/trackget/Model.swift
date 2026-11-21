@@ -3,8 +3,25 @@ import Foundation
 import Observation
 
 enum AudioFormat: String, CaseIterable, Identifiable {
-	case mp3, m4a, flac, opus
+	case opus, m4a, mp3
 	var id: String { rawValue }
+
+	var label: String {
+		switch self {
+		case .opus: "Opus (best quality)"
+		case .m4a: "M4A (plays on Apple devices)"
+		case .mp3: "MP3 (re-encoded, for old players)"
+		}
+	}
+
+	// Picks the stream that already has the wanted codec, so yt-dlp copies the audio instead of re-encoding it
+	var arguments: [String] {
+		switch self {
+		case .opus: ["-f", "ba[acodec^=opus]/ba/b", "--audio-format", "best"]
+		case .m4a: ["-f", "ba[acodec^=mp4a]/ba/b", "--audio-format", "aac>m4a/mp3>mp3/m4a"]
+		case .mp3: ["-f", "ba[acodec^=mp3]/ba/b", "--audio-format", "mp3"]
+		}
+	}
 }
 
 @MainActor
@@ -326,13 +343,14 @@ final class Model {
 			"--progress-template", "download:[progress] %(progress._percent_str)s",
 			"--print", "after_move:[file] %(filepath)s",
 			"--print", "after_move:[removed] %(sponsorblock_chapters)j",
-			"-x", "--audio-format", format.rawValue, "--audio-quality", "0",
+			"-x", "--audio-quality", "0",
 			"--embed-thumbnail", "--convert-thumbnails", "jpg",
 			// Chapters and marked non-music sections become suggestions in the Edit tab
 			"--embed-chapters", "--sponsorblock-mark", "music_offtopic",
 			"-P", temp_dir.path,
 			"-o", "audio.%(ext)s",
 		]
+		arguments += format.arguments
 		if remove_non_music {
 			arguments += ["--sponsorblock-remove", "music_offtopic"]
 		}

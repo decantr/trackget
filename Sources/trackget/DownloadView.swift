@@ -7,7 +7,7 @@ struct DownloadView: View {
 	@State private var show_more = false
 	@State private var show_log = false
 	@AppStorage("output_folder") private var output_folder = defaultFolder().path
-	@AppStorage("audio_format") private var audio_format = AudioFormat.mp3
+	@AppStorage("audio_format") private var audio_format = AudioFormat.opus
 	@AppStorage("remove_non_music") private var remove_non_music = true
 
 	var body: some View {
@@ -52,7 +52,7 @@ struct DownloadView: View {
 					}
 					Picker("Format", selection: $audio_format) {
 						ForEach(AudioFormat.allCases) { format in
-							Text(format.rawValue).tag(format)
+							Text(format.label).tag(format)
 						}
 					}
 					Toggle("Remove non-music parts", isOn: $remove_non_music)
