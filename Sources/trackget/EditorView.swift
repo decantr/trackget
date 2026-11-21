@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct EditorView: View {
 	@Bindable var editor: Editor
 	@State private var drop_targeted = false
+	@State private var show_help = false
 	@AppStorage("output_folder") private var output_folder = defaultFolder().path
 
 	var body: some View {
@@ -39,6 +40,10 @@ struct EditorView: View {
 								.truncationMode(.middle)
 							Spacer()
 							suggestMenu
+							Button("Help", systemImage: "questionmark.circle") { show_help.toggle() }
+								.labelStyle(.iconOnly)
+								.buttonStyle(.borderless)
+								.popover(isPresented: $show_help, arrowEdge: .bottom) { WaveformHelp() }
 							Button("Open…", action: openFile)
 								.buttonStyle(.borderless)
 						}
@@ -217,6 +222,55 @@ struct EditorView: View {
 		if panel.runModal() == .OK, let url = panel.url {
 			Task { await editor.open(url) }
 		}
+	}
+}
+
+private struct WaveformHelp: View {
+	private let rows: [(String, String)] = [
+		("Click", "Move the playhead"),
+		("Space", "Play or pause from the playhead"),
+		("Drag a white handle", "Trim the start or end"),
+		("Split Here", "Start a new track at the playhead"),
+		("Drag an orange line", "Move a split"),
+		("Pinch, or ⌘ and scroll", "Zoom around the pointer"),
+		("⌘= and ⌘−", "Zoom around the playhead"),
+		("Swipe sideways", "Scroll when zoomed in"),
+		("Drag the bar below", "Scroll to any part of the song"),
+	]
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 12) {
+			Text("Waveform").font(.headline)
+			Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+				ForEach(rows, id: \.0) { row in
+					GridRow {
+						Text(row.0).fontWeight(.medium)
+						Text(row.1).foregroundStyle(.secondary)
+					}
+				}
+			}
+			Divider()
+			Text("Markings").font(.headline)
+			Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+				GridRow {
+					Text("Purple line").foregroundStyle(.purple).fontWeight(.medium)
+					Text("Chapter start").foregroundStyle(.secondary)
+				}
+				GridRow {
+					Text("Red area").foregroundStyle(.red).fontWeight(.medium)
+					Text("Non-music section, from SponsorBlock").foregroundStyle(.secondary)
+				}
+				GridRow {
+					Text("Grey area").fontWeight(.medium)
+					Text("Silence").foregroundStyle(.secondary)
+				}
+			}
+			Text("Handles and splits snap to markings. The Suggest menu applies them all at once.")
+				.foregroundStyle(.secondary)
+				.fixedSize(horizontal: false, vertical: true)
+		}
+		.padding()
+		.frame(width: 380)
 	}
 }
 
