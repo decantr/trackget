@@ -127,6 +127,11 @@ final class Model {
 	}
 
 	func prepareTools() async {
+		do {
+			try Tools.checkLayout()
+		} catch {
+			appendLog("!! Could not check the tools folder: \(error.localizedDescription)")
+		}
 		let missing = Tools.missing
 		guard !missing.isEmpty else {
 			return

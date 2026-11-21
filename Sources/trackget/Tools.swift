@@ -50,6 +50,28 @@ enum Tools {
 		),
 	]
 
+	// Bump when the bin folder layout changes, so an app of another version reinstalls the tools instead of running a mismatched layout
+	static let layout_version = "2"
+
+	static func checkLayout() throws {
+		let file_manager = FileManager.default
+		let layout_file = bin_dir.appendingPathComponent(".layout")
+		let found = try? String(contentsOf: layout_file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+		if found == layout_version {
+			return
+		}
+		// Folders from before the marker existed already use layout 2 when yt-dlp is a folder
+		var is_folder: ObjCBool = false
+		let unmarked_current = found == nil
+			&& file_manager.fileExists(atPath: bin_dir.appendingPathComponent("yt-dlp").path, isDirectory: &is_folder)
+			&& is_folder.boolValue
+		if !unmarked_current {
+			try? file_manager.removeItem(at: bin_dir)
+		}
+		try file_manager.createDirectory(at: bin_dir, withIntermediateDirectories: true)
+		try layout_version.write(to: layout_file, atomically: true, encoding: .utf8)
+	}
+
 	static func path(_ name: String) -> URL {
 		let tool = all.first { $0.name == name }!
 		return bin_dir.appendingPathComponent(tool.executable)
