@@ -58,3 +58,15 @@ struct SplitTitleTests {
 		#expect(splitTitle(title) == expected)
 	}
 }
+
+struct WebAddressTests {
+	@Test(arguments: ["https://www.youtube.com/watch?v=TnwqUEelQjE", "http://soundcloud.com/a/b", "https://youtu.be/abc"])
+	func acceptsWebAddress(text: String) {
+		#expect(isWebAddress(text))
+	}
+
+	@Test(arguments: ["Foreplay / Long Time", "youtube.com/watch?v=abc", "https://a.com/x https://b.com/y", "ftp://example.com/a", "https://localhost/a", ""])
+	func rejectsOtherText(text: String) {
+		#expect(!isWebAddress(text))
+	}
+}

@@ -165,6 +165,9 @@ struct DownloadView: View {
 			return
 		}
 		model.url = text.trimmingCharacters(in: .whitespacesAndNewlines)
+		if isWebAddress(model.url) {
+			Task { await model.lookUp() }
+		}
 	}
 
 	private func chooseFolder() {
@@ -177,6 +180,14 @@ struct DownloadView: View {
 			output_folder = url.path
 		}
 	}
+}
+
+// Only a single web address looks up straight away, so pasting other text by mistake starts nothing
+func isWebAddress(_ text: String) -> Bool {
+	guard !text.contains(where: \.isWhitespace), let url = URL(string: text), let host = url.host(), host.contains(".") else {
+		return false
+	}
+	return url.scheme == "https" || url.scheme == "http"
 }
 
 func defaultFolder() -> URL {
