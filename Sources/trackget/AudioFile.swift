@@ -26,8 +26,11 @@ func writeAudio(
 	if range != nil && target.pathExtension == "flac" {
 		arguments += ["-c:a", "flac"]
 	}
+	// Ogg tags belong to the stream, and a copied stream tag wins over a container tag
+	let is_ogg = ["opus", "ogg", "oga"].contains(target.pathExtension.lowercased())
+	let tag_option = is_ogg ? "-metadata:s:a:0" : "-metadata"
 	for (key, value) in tags {
-		arguments += ["-metadata", "\(key)=\(value.trimmingCharacters(in: .whitespacesAndNewlines))"]
+		arguments += [tag_option, "\(key)=\(value.trimmingCharacters(in: .whitespacesAndNewlines))"]
 	}
 	if target.pathExtension == "mp3" {
 		arguments += ["-id3v2_version", "3"]
