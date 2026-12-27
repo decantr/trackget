@@ -1,6 +1,6 @@
 import Foundation
 
-struct AppleSong: Decodable, Equatable {
+struct AppleSong: Decodable {
 	let artistName: String
 	let trackName: String
 	let primaryGenreName: String?
@@ -15,7 +15,7 @@ func appleGenre(title: String, artist: String) async throws -> String? {
 	}
 	var address = URLComponents(string: "https://itunes.apple.com/search")!
 	address.queryItems = [
-		URLQueryItem(name: "term", value: "\(artist) \(splitTitle(baseTitle(title)).first ?? title)"),
+		URLQueryItem(name: "term", value: "\(artist) \(splitTitle(withoutVersionNotes(title)).first ?? title)"),
 		URLQueryItem(name: "media", value: "music"),
 		URLQueryItem(name: "entity", value: "song"),
 		URLQueryItem(name: "limit", value: "25"),
@@ -27,7 +27,7 @@ func appleGenre(title: String, artist: String) async throws -> String? {
 // The same song can be on many albums with different genres, so the most common one wins
 func pickGenre(from songs: [AppleSong], title: String, artist: String) -> String? {
 	let versions = songs.filter { isSameArtist($0.artistName, artist) && isRemix($0.trackName) == isRemix(title) }
-	let same_song = versions.filter { matchKey(baseTitle($0.trackName)) == matchKey(baseTitle(title)) }
+	let same_song = versions.filter { matchKey(withoutVersionNotes($0.trackName)) == matchKey(withoutVersionNotes(title)) }
 	let medleys = versions.filter { !songKeys($0.trackName).isDisjoint(with: songKeys(title)) }
 	let names = (same_song.isEmpty ? medleys : same_song).compactMap(\.primaryGenreName).filter { !$0.isEmpty && $0 != "Music" }
 	var counts: [String: Int] = [:]
@@ -50,11 +50,10 @@ private func isRemix(_ title: String) -> Bool {
 }
 
 private func songKeys(_ title: String) -> Set<String> {
-	Set(splitTitle(baseTitle(title)).map(matchKey).filter { !$0.isEmpty })
+	Set(splitTitle(withoutVersionNotes(title)).map(matchKey).filter { !$0.isEmpty })
 }
 
-// Drops version notes, such as "(feat. X)", "[Live]" and " - Remastered 2009"
-private func baseTitle(_ title: String) -> String {
+private func withoutVersionNotes(_ title: String) -> String {
 	let base = title
 		.replacing(/\s*[\(\[][^\)\]]*[\)\]]/, with: "")
 		.replacing(/\s+[-–—]\s+.*$/, with: "")

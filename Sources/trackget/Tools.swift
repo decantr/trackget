@@ -56,7 +56,7 @@ enum Tools {
 	static func checkLayout() throws {
 		let file_manager = FileManager.default
 		let layout_file = bin_dir.appendingPathComponent(".layout")
-		let found = try? String(contentsOf: layout_file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+		let found = (try? String(contentsOf: layout_file, encoding: .utf8)).map(trimmed)
 		if found == layout_version {
 			return
 		}

@@ -27,7 +27,7 @@ final class Library {
 
 	// Apple allows about 20 searches a minute
 	init(
-		genres: GenreList = GenreList(),
+		genres: GenreList,
 		request_gap: Duration = .seconds(3),
 		find_genre: @escaping (String, String) async throws -> String? = { try await appleGenre(title: $0, artist: $1) }
 	) {

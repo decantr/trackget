@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 struct LibraryView: View {
@@ -51,11 +50,7 @@ struct LibraryView: View {
 	private var footer: some View {
 		HStack(spacing: 12) {
 			if library.busy {
-				if let progress = library.progress {
-					ProgressView(value: progress).frame(width: 120)
-				} else {
-					ProgressView().controlSize(.small)
-				}
+				BusyIndicator(progress: library.progress)
 			}
 			Text(library.status)
 				.foregroundStyle(.secondary)
@@ -82,12 +77,6 @@ struct LibraryView: View {
 	}
 
 	private func chooseFolder() {
-		let panel = NSOpenPanel()
-		panel.canChooseDirectories = true
-		panel.canChooseFiles = false
-		panel.directoryURL = URL(fileURLWithPath: folder)
-		if panel.runModal() == .OK, let url = panel.url {
-			library_folder = url.path
-		}
+		library_folder = pickFolder(startingAt: folder) ?? library_folder
 	}
 }

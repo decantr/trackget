@@ -133,11 +133,7 @@ struct DownloadView: View {
 	private var footer: some View {
 		HStack(spacing: 12) {
 			if model.busy {
-				if let progress = model.progress {
-					ProgressView(value: progress).frame(width: 120)
-				} else {
-					ProgressView().controlSize(.small)
-				}
+				BusyIndicator(progress: model.progress)
 			}
 			Text(model.status)
 				.foregroundStyle(.secondary)
@@ -167,22 +163,37 @@ struct DownloadView: View {
 		guard let text = NSPasteboard.general.string(forType: .string) else {
 			return
 		}
-		model.url = text.trimmingCharacters(in: .whitespacesAndNewlines)
+		model.url = trimmed(text)
 		if isWebAddress(model.url) {
 			Task { await model.lookUp() }
 		}
 	}
 
 	private func chooseFolder() {
-		let panel = NSOpenPanel()
-		panel.canChooseDirectories = true
-		panel.canChooseFiles = false
-		panel.canCreateDirectories = true
-		panel.directoryURL = URL(fileURLWithPath: output_folder)
-		if panel.runModal() == .OK, let url = panel.url {
-			output_folder = url.path
+		output_folder = pickFolder(startingAt: output_folder) ?? output_folder
+	}
+}
+
+struct BusyIndicator: View {
+	let progress: Double?
+
+	var body: some View {
+		if let progress {
+			ProgressView(value: progress).frame(width: 120)
+		} else {
+			ProgressView().controlSize(.small)
 		}
 	}
+}
+
+@MainActor
+func pickFolder(startingAt path: String) -> String? {
+	let panel = NSOpenPanel()
+	panel.canChooseDirectories = true
+	panel.canChooseFiles = false
+	panel.canCreateDirectories = true
+	panel.directoryURL = URL(fileURLWithPath: path)
+	return panel.runModal() == .OK ? panel.url?.path : nil
 }
 
 // Only a single web address looks up straight away, so pasting other text by mistake starts nothing

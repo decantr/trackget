@@ -49,7 +49,7 @@ func writeAudio(
 	// Ogg tags belong to the stream, and a copied stream tag wins over a container tag
 	let tag_option = is_ogg ? "-metadata:s:a:0" : "-metadata"
 	for (key, value) in tags {
-		arguments += [tag_option, "\(key)=\(value.trimmingCharacters(in: .whitespacesAndNewlines))"]
+		arguments += [tag_option, "\(key)=\(trimmed(value))"]
 	}
 	if ext == "mp3" {
 		arguments += ["-id3v2_version", "3"]
@@ -108,7 +108,6 @@ func oggCoverMetadata(_ picture: Data) -> String {
 	return ";FFMETADATA1\nMETADATA_BLOCK_PICTURE=\(value)\n"
 }
 
-// Replaces the file only after the new copy is shown to have the same audio length, tags and cover art
 @MainActor
 func setGenre(_ genre: String, of file: URL) async throws {
 	let file_manager = FileManager.default

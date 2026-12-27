@@ -56,7 +56,7 @@ final class Model {
 	var app_update: AppRelease?
 	let genres: GenreList
 
-	init(genres: GenreList = GenreList()) {
+	init(genres: GenreList) {
 		self.genres = genres
 	}
 
