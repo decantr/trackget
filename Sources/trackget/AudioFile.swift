@@ -9,7 +9,8 @@ func writeAudio(
 	range: (Double, Double?)? = nil,
 	log: (String) -> Void
 ) async throws {
-	let is_ogg = ["opus", "ogg", "oga"].contains(target.pathExtension.lowercased())
+	let ext = target.pathExtension.lowercased()
+	let is_ogg = ["opus", "ogg", "oga"].contains(ext)
 	var cover_file: URL?
 	defer {
 		if let cover_file {
@@ -42,7 +43,7 @@ func writeAudio(
 		arguments += ["-map_chapters", "-1"]
 	}
 	// A copied flac stream keeps the full-length header; flac to flac is lossless
-	if range != nil && target.pathExtension == "flac" {
+	if range != nil && ext == "flac" {
 		arguments += ["-c:a", "flac"]
 	}
 	// Ogg tags belong to the stream, and a copied stream tag wins over a container tag
@@ -50,7 +51,7 @@ func writeAudio(
 	for (key, value) in tags {
 		arguments += [tag_option, "\(key)=\(value.trimmingCharacters(in: .whitespacesAndNewlines))"]
 	}
-	if target.pathExtension == "mp3" {
+	if ext == "mp3" {
 		arguments += ["-id3v2_version", "3"]
 	}
 	arguments.append(target.path)
@@ -105,6 +106,38 @@ func oggCoverMetadata(_ picture: Data) -> String {
 	block.append(picture)
 	let value = block.base64EncodedString().replacingOccurrences(of: "=", with: "\\=")
 	return ";FFMETADATA1\nMETADATA_BLOCK_PICTURE=\(value)\n"
+}
+
+// Replaces the file only after the new copy is shown to have the same audio length, tags and cover art
+@MainActor
+func setGenre(_ genre: String, of file: URL) async throws {
+	let file_manager = FileManager.default
+	let before = try await readAudioInfo(file)
+	let temp_dir = try file_manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: file, create: true)
+	defer { try? file_manager.removeItem(at: temp_dir) }
+	let copy = temp_dir.appendingPathComponent(file.lastPathComponent)
+	try await writeAudio(from: file, to: copy, tags: [("genre", genre)], log: { _ in })
+
+	let after = try await readAudioInfo(copy)
+	var lost = lostTags(before: before.tags, after: after.tags)
+	if before.has_cover && !after.has_cover {
+		lost.append("cover art")
+	}
+	if after.tags["genre"] != genre {
+		lost.append("genre")
+	}
+	guard lost.isEmpty else {
+		throw ShellError(message: "Not changed, because it would lose: \(lost.joined(separator: ", "))")
+	}
+	guard abs(before.duration - after.duration) <= max(1, before.duration * 0.02) else {
+		throw ShellError(message: "Not changed, because the length would change")
+	}
+	_ = try file_manager.replaceItemAt(file, withItemAt: copy)
+}
+
+func lostTags(before: [String: String], after: [String: String]) -> [String] {
+	let technical: Set = ["encoder", "major_brand", "minor_version", "compatible_brands", "handler_name", "vendor_id", "language", "creation_time", "genre"]
+	return before.filter { !technical.contains($0.key) && $0.value != after[$0.key] }.keys.sorted()
 }
 
 struct AudioInfo {

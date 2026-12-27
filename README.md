@@ -25,6 +25,12 @@ On first launch it downloads the depenecies (yt-dlp, ffmpeg, & deno) to
 `~/Library/Application Support/trackget/bin`. It never uses brew. Delete that
 folder to reinstall them.
 
+## Genres
+
+Set a genre so players such as hi-pi can group the songs. Look Up fills it in
+when the site gives one; YouTube does not. The Library tab finds songs that have
+no genre and tags them in place.
+
 ## Development
 
 Needs Xcode (for Swift Testing) and [mise](https://mise.jdx.dev).

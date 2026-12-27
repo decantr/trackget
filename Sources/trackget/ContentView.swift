@@ -3,12 +3,21 @@ import SwiftUI
 enum AppTab: Hashable {
 	case download
 	case edit
+	case library
 }
 
 struct ContentView: View {
-	@State private var model = Model()
-	@State private var editor = Editor()
+	@State private var model: Model
+	@State private var editor: Editor
+	@State private var library: Library
 	@State private var tab = AppTab.download
+
+	init() {
+		let genres = GenreList()
+		_model = State(initialValue: Model(genres: genres))
+		_editor = State(initialValue: Editor(genres: genres))
+		_library = State(initialValue: Library(genres: genres))
+	}
 
 	var body: some View {
 		TabView(selection: $tab) {
@@ -22,6 +31,10 @@ struct ContentView: View {
 			EditorView(editor: editor)
 				.tabItem { Text("Edit") }
 				.tag(AppTab.edit)
+
+			LibraryView(library: library)
+				.tabItem { Text("Library") }
+				.tag(AppTab.library)
 		}
 		.frame(minWidth: 560, minHeight: 560)
 		.toolbar {

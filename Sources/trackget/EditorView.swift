@@ -52,6 +52,7 @@ struct EditorView: View {
 					Section {
 						TextField("Title", text: $editor.title)
 						TextField("Artist", text: $editor.artist)
+						GenreField(genre: $editor.genre, genres: editor.genres)
 						TextField("Album", text: $editor.album)
 						TextField("Album artist", text: $editor.album_artist)
 						if !editor.is_split {
@@ -206,6 +207,9 @@ struct EditorView: View {
 					NSWorkspace.shared.activateFileViewerSelecting([saved_file])
 				}
 			}
+			if editor.can_save && trimmed(editor.genre).isEmpty {
+				NoGenreWarning()
+			}
 			Button(editor.is_split ? "Save \(editor.parts.filter(\.include).count) Tracks" : "Save") {
 				Task { await editor.save(to: URL(fileURLWithPath: output_folder)) }
 			}
@@ -274,7 +278,7 @@ private struct WaveformHelp: View {
 	}
 }
 
-private func isAudio(_ url: URL) -> Bool {
+func isAudio(_ url: URL) -> Bool {
 	UTType(filenameExtension: url.pathExtension)?.conforms(to: .audio) == true
 }
 

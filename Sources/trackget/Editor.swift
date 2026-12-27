@@ -30,6 +30,7 @@ final class Editor {
 	var artist = ""
 	var album = ""
 	var album_artist = ""
+	var genre = ""
 	var track_number = ""
 	var trim_start = 0.0
 	var trim_end = 0.0
@@ -46,6 +47,11 @@ final class Editor {
 	var busy = false
 	var status = ""
 	var saved_file: URL?
+	let genres: GenreList
+
+	init(genres: GenreList = GenreList()) {
+		self.genres = genres
+	}
 
 	@ObservationIgnored private var player: AVAudioPlayer?
 	@ObservationIgnored private var preview_file: URL?
@@ -84,6 +90,7 @@ final class Editor {
 			artist = info.tags["artist"] ?? ""
 			album = info.tags["album"] ?? ""
 			album_artist = info.tags["album_artist"] ?? ""
+			genre = info.tags["genre"] ?? ""
 			track_number = info.tags["track"] ?? ""
 			trim_start = 0
 			trim_end = duration
@@ -350,6 +357,7 @@ final class Editor {
 		stop()
 		busy = true
 		saved_file = nil
+		genre = genres.matched(genre)
 		do {
 			try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 			let points = boundaries
@@ -365,6 +373,7 @@ final class Editor {
 				try await writeAudio(from: file, to: target, tags: tags(for: part, number: number + 1, of: included.count, ext: ext), range: range, log: { _ in })
 				saved_file = target
 			}
+			genres.remember(genre)
 			status = included.count == 1 ? "Saved \(saved_file?.lastPathComponent ?? "")" : "Saved \(included.count) tracks"
 		} catch {
 			status = error.localizedDescription
@@ -374,13 +383,14 @@ final class Editor {
 
 	private func tags(for part: EditPart, number: Int, of count: Int, ext: String) -> [(String, String)] {
 		guard is_split else {
-			return [("title", title), ("artist", artist), ("album", album), ("album_artist", album_artist), ("track", track_number)]
+			return [("title", title), ("artist", artist), ("album", album), ("album_artist", album_artist), ("genre", genre), ("track", track_number)]
 		}
 		var tags = [
 			("title", part.title),
 			("artist", part.artist),
 			("album", parts_album),
 			("album_artist", parts_album_artist),
+			("genre", genre),
 			("track", part.track.isEmpty ? "\(number)/\(count)" : part.track),
 		]
 		// The source's ARTISTS lists every artist in the whole file, which is wrong for one part

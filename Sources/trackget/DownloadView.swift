@@ -27,12 +27,12 @@ struct DownloadView: View {
 				Section {
 					TextField("Title", text: $model.title)
 					TextField("Artist", text: $model.artist)
+					GenreField(genre: $model.genre, genres: model.genres)
 					ClickableDisclosure(title: "More details", is_expanded: $show_more) {
 						TextField("Album", text: $model.album)
 						TextField("All artists", text: $model.artists, prompt: Text("Artist; Featured artist"))
 						TextField("Album artist", text: $model.album_artist)
 						TextField("Year", text: $model.year)
-						TextField("Genre", text: $model.genre)
 						TextField("Track number", text: $model.track_number)
 					}
 				}
@@ -150,6 +150,9 @@ struct DownloadView: View {
 				}
 				Button("Edit") { edit(saved_file) }
 					.help("Trim or split this file in the Edit tab")
+			}
+			if model.can_download && trimmed(model.genre).isEmpty {
+				NoGenreWarning()
 			}
 			Button("Download") {
 				Task { await model.download(to: URL(fileURLWithPath: output_folder), format: audio_format, remove_non_music: remove_non_music) }

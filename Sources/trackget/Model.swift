@@ -54,6 +54,11 @@ final class Model {
 	var installed_version = ""
 	var latest_version: String?
 	var app_update: AppRelease?
+	let genres: GenreList
+
+	init(genres: GenreList = GenreList()) {
+		self.genres = genres
+	}
 
 	var update_available: Bool {
 		guard let latest_version, !installed_version.isEmpty else {
@@ -235,12 +240,13 @@ final class Model {
 					"--print", "[video_title] %(title)s",
 					"--print", "[uploader] %(uploader,channel)s",
 					"--print", "[album] %(album)s",
+					"--print", "[genre] %(genres.0,genre)s",
 					"--print", "[year] %(release_year,upload_date>%Y)s",
 					"--print", "[chapters] %(chapters)j",
 					trimmed(self.url),
 				]
 			) { line in
-				if let match = line.firstMatch(of: /^\[(track|artist|artists|video_title|uploader|album|year|chapters)\] (.*)$/) {
+				if let match = line.firstMatch(of: /^\[(track|artist|artists|video_title|uploader|album|genre|year|chapters)\] (.*)$/) {
 					fields[String(match.1)] = clean(String(match.2))
 				} else {
 					self.appendLog(line)
@@ -257,6 +263,7 @@ final class Model {
 			self.artists = guess.artists.joined(separator: "; ")
 			self.album = fields["album"] ?? ""
 			self.year = fields["year"] ?? ""
+			self.genre = self.genres.matched(fields["genre"] ?? "")
 			let chapters = decodeChapters(fields["chapters"] ?? "")
 			self.chapter_count = chapters.count
 			self.parts = chapters.count < 2 ? [] : chapters.map { chapter in
@@ -271,6 +278,7 @@ final class Model {
 
 	func download(to folder: URL, format: AudioFormat, remove_non_music: Bool) async {
 		saved_file = nil
+		genre = genres.matched(genre)
 		await work("Downloading") {
 			let temp_dir = FileManager.default.temporaryDirectory
 				.appendingPathComponent("trackget-\(UUID().uuidString)", isDirectory: true)
@@ -283,11 +291,13 @@ final class Model {
 
 			if self.split_parts {
 				try await self.saveParts(from: source, removed: removed, to: folder)
+				self.genres.remember(self.genre)
 				return
 			}
 			let target = uniqueFile(in: folder, name: "\(trimmed(self.artist)) - \(trimmed(self.title))", ext: source.pathExtension)
 			try await writeAudio(from: source, to: target, tags: self.trackTags(ext: target.pathExtension), log: self.appendLog)
 			self.saved_file = target
+			self.genres.remember(self.genre)
 			self.status = "Saved \(target.lastPathComponent)"
 		}
 	}
@@ -402,7 +412,7 @@ final class Model {
 	}
 }
 
-private func trimmed(_ value: String) -> String {
+func trimmed(_ value: String) -> String {
 	value.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
