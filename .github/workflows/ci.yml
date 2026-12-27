@@ -11,5 +11,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: swift --version
+      - run: make test-tools
       - run: make test
       - run: make app

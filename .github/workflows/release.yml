@@ -12,6 +12,7 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
+      - run: make test-tools
       - run: make test
       - run: make zip VERSION="${GITHUB_REF_NAME#v}"
       - name: Publish release

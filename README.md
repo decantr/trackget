@@ -39,6 +39,7 @@ Needs Xcode (for Swift Testing) and [mise](https://mise.jdx.dev).
 ```sh
 make bootstrap         # install mise tools and resolve packages
 make run               # build and open
+make test-tools        # install ffmpeg for the tests, if the app has not
 make test
 make lint              # check the GitHub workflows
 make deploy HOST=mini  # build and install on another Mac over ssh
