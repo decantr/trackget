@@ -32,6 +32,9 @@ func mp3WithGenre(_ file: Data, genre: String) throws -> Data {
 		}
 		position = end
 	}
+	guard bytes[position..<tag_end].allSatisfy({ $0 == 0 }) else {
+		throw ShellError(message: "Not changed, because the ID3 tag is damaged")
+	}
 	return Data(id3Tag(version: version, frames: frames + genreFrame(genre, version: version), at_least: old_size)) + file.dropFirst(tag_end)
 }
 

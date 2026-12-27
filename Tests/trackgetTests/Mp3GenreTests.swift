@@ -38,6 +38,12 @@ struct Mp3GenreTests {
 		#expect(result == file(version: 3, frames: frame("TCON", [0] + "Rock".utf8), padding: 1024))
 	}
 
+	// Some programs write plain sizes in ID3v2.4, so 256 reads as 128 and the next frame seems to start inside the cover
+	@Test func refusesPlainSizesInVersion4() {
+		let cover = Array("APIC".utf8) + [0, 0, 1, 0, 0, 0] + [UInt8](repeating: 0, count: 256)
+		#expect(throws: ShellError.self) { try mp3WithGenre(file(version: 4, frames: cover + kept, padding: 20), genre: "Rock") }
+	}
+
 	@Test func refusesUnsupportedAndDamagedTags() {
 		#expect(throws: ShellError.self) { try mp3WithGenre(file(version: 2, frames: kept, padding: 0), genre: "Rock") }
 		#expect(throws: ShellError.self) { try mp3WithGenre(file(version: 3, flags: 0x80, frames: kept, padding: 0), genre: "Rock") }
