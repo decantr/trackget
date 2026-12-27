@@ -7,7 +7,7 @@ struct DownloadView: View {
 	@State private var show_more = false
 	@State private var show_log = false
 	@AppStorage("output_folder") private var output_folder = defaultFolder().path
-	@AppStorage("audio_format") private var audio_format = AudioFormat.opus
+	@AppStorage("audio_format") private var audio_format = AudioFormat.mp3
 	@AppStorage("remove_non_music") private var remove_non_music = true
 
 	var body: some View {
