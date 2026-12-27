@@ -3,7 +3,7 @@
 A small GUI for yt-dlp specifically for handling audio allowing tagging,
  splitting, & trimming.
 
-macOS 14 or later on Apple silicon.
+macOS 26 or later on Apple silicon.
 
 ## Install
 
