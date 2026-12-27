@@ -363,6 +363,7 @@ final class Model {
 
 	private func fetchAudio(into temp_dir: URL, format: AudioFormat, remove_non_music: Bool) async throws -> (URL, [Chapter]) {
 		var file_path: String?
+		var refused = false
 		var removed: [Chapter] = []
 		var arguments = [
 			"--no-playlist", "--newline", "--progress", "--no-simulate",
@@ -394,12 +395,14 @@ final class Model {
 			} else if line.hasPrefix("[removed] ") {
 				removed = decodeChapters(String(line.dropFirst(10)))
 			} else {
+				refused = refused || line.contains("HTTP Error 403")
 				self.appendLog(line)
 			}
 		}
 
 		guard status == 0, let file_path else {
-			throw ShellError(message: "yt-dlp failed, see log")
+			// YouTube refuses some downloads at random, and the same one often works moments later
+			throw ShellError(message: refused ? "Download refused (403). Try again in a few seconds" : "yt-dlp failed, see log")
 		}
 		return (URL(fileURLWithPath: file_path), removed)
 	}
