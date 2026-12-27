@@ -88,6 +88,25 @@ struct GenreFileTests {
 		#expect(try Data(contentsOf: song) == before)
 	}
 
+	@Test(arguments: ["flac", "opus"])
+	func refusesToJoinRepeatedTags(ext: String) async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		// ffmpeg shows two artist tags as "A;B"
+		let song = try await makeSong("song.\(ext)", tags: ["title=Old", "artist=A;B"], in: folder)
+		let before = try Data(contentsOf: song)
+		await #expect(throws: ShellError.self) { try await setGenre("Rock", of: song) }
+		#expect(try Data(contentsOf: song) == before)
+	}
+
+	@Test func setsGenreWithOtherLetters() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.mp3", in: folder)
+		try await setGenre("Música Popular", of: song)
+		#expect(try await readAudioInfo(song).tags["genre"] == "Música Popular")
+	}
+
 	@Test func editorSavesGenre() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }

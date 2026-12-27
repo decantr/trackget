@@ -115,12 +115,21 @@ func setGenre(_ genre: String, of file: URL) async throws {
 	let temp_dir = try file_manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: file, create: true)
 	defer { try? file_manager.removeItem(at: temp_dir) }
 	let copy = temp_dir.appendingPathComponent(file.lastPathComponent)
-	try await writeAudio(from: file, to: copy, tags: [("genre", genre)], log: { _ in })
+	let ext = file.pathExtension.lowercased()
+	if ext == "mp3" {
+		try mp3WithGenre(Data(contentsOf: file), genre: genre).write(to: copy)
+	} else {
+		try await writeAudio(from: file, to: copy, tags: [("genre", genre)], log: { _ in })
+	}
 
 	let after = try await readAudioInfo(copy)
 	var lost = lostTags(before: before.tags, after: after.tags)
-	if before.has_cover && !after.has_cover {
+	if after.cover_count < before.cover_count {
 		lost.append("cover art")
+	}
+	// ffmpeg joins repeated Vorbis tags with a bare semicolon, which makes two artists one
+	if ["flac", "opus", "ogg", "oga"].contains(ext) {
+		lost += before.tags.filter { $0.value.contains(/;(?! )/) }.keys.sorted().map { "separate \($0) values" }
 	}
 	if after.tags["genre"] != genre {
 		lost.append("genre")
@@ -141,10 +150,12 @@ func lostTags(before: [String: String], after: [String: String]) -> [String] {
 
 struct AudioInfo {
 	let duration: Double
-	let has_cover: Bool
+	let cover_count: Int
 	let chapters: [Chapter]
 	// Keys are lowercase, because flac and opus store tags in upper case
 	let tags: [String: String]
+
+	var has_cover: Bool { cover_count > 0 }
 }
 
 @MainActor
@@ -186,8 +197,8 @@ func readAudioInfo(_ file: URL) async throws -> AudioInfo {
 	let chapters = (probe.chapters ?? []).map { chapter in
 		Chapter(start_time: Double(chapter.start_time) ?? 0, end_time: Double(chapter.end_time) ?? 0, title: chapter.tags?["title"])
 	}
-	let has_cover = probe.streams?.contains { $0.codec_type == "video" } ?? false
-	return AudioInfo(duration: Double(probe.format.duration ?? "") ?? 0, has_cover: has_cover, chapters: chapters, tags: tags)
+	let cover_count = probe.streams?.count { $0.codec_type == "video" } ?? 0
+	return AudioInfo(duration: Double(probe.format.duration ?? "") ?? 0, cover_count: cover_count, chapters: chapters, tags: tags)
 }
 
 // Streams decoded samples through a small buffer, so a long file never sits in memory
