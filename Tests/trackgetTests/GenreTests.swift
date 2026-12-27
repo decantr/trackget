@@ -18,14 +18,33 @@ struct GenreListTests {
 		#expect(genres.names == ["Hip-Hop"])
 	}
 
-	@Test func keepsNewGenreAndIgnoresEmpty() {
+	@Test func sortsNewGenresAndIgnoresEmpty() {
 		let genres = emptyGenres()
 		genres.remember("Rock")
 		genres.remember("  ")
 		genres.remember("Jazz")
 		#expect(genres.names == ["Jazz", "Rock"])
+	}
+
+	@Test func forgetsGenre() {
+		let genres = emptyGenres()
+		genres.remember("Rock")
 		genres.forget("Rock")
+		#expect(genres.names.isEmpty)
 		#expect(genres.matched("rock") == "rock")
+	}
+
+	@Test func keepsGenresAfterRestart() throws {
+		let suite = "trackget-test"
+		let defaults = try #require(UserDefaults(suiteName: suite))
+		defaults.removePersistentDomain(forName: suite)
+		defer { defaults.removePersistentDomain(forName: suite) }
+		let genres = GenreList(defaults: defaults)
+		genres.remember("Rock")
+		genres.remember("Jazz")
+		#expect(GenreList(defaults: defaults).names == ["Jazz", "Rock"])
+		genres.forget("Rock")
+		#expect(GenreList(defaults: defaults).names == ["Jazz"])
 	}
 }
 
@@ -39,37 +58,11 @@ struct LostTagsTests {
 @MainActor
 @Suite(.enabled(if: FileManager.default.isExecutableFile(atPath: Tools.path("ffmpeg").path)))
 struct GenreFileTests {
-	private func makeFolder() throws -> URL {
-		let folder = FileManager.default.temporaryDirectory.appendingPathComponent("trackget-test-\(UUID().uuidString)")
-		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-		return folder
-	}
-
-	private func run(_ arguments: [String]) async throws {
-		#expect(try await runProcess(Tools.path("ffmpeg"), ["-nostdin", "-v", "error"] + arguments) == 0)
-	}
-
-	private func makeSong(_ ext: String, in folder: URL) async throws -> URL {
-		let cover = folder.appendingPathComponent("cover-\(ext).jpg")
-		let song = folder.appendingPathComponent("song.\(ext)")
-		try await run(["-f", "lavfi", "-i", "color=red:s=64x64", "-frames:v", "1", "-update", "1", cover.path])
-		let sound = ["-f", "lavfi", "-i", "sine=d=5"]
-		let tags = ["-metadata", "title=Old", "-metadata", "artist=Boston"]
-		if ext == "opus" {
-			let metadata = folder.appendingPathComponent("cover.txt")
-			try oggCoverMetadata(Data(contentsOf: cover)).write(to: metadata, atomically: true, encoding: .utf8)
-			try await run(sound + ["-f", "ffmetadata", "-i", metadata.path, "-map", "0:a", "-map_metadata", "1"] + tags + [song.path])
-		} else {
-			try await run(sound + ["-i", cover.path, "-map", "0", "-map", "1", "-c:v", "copy", "-disposition:v", "attached_pic"] + tags + [song.path])
-		}
-		return song
-	}
-
 	@Test(arguments: ["opus", "m4a", "mp3", "flac"])
 	func setsGenreAndKeepsTheRest(ext: String) async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
-		let song = try await makeSong(ext, in: folder)
+		let song = try await makeSong("song.\(ext)", in: folder)
 		try await setGenre("Rock", of: song)
 		try await setGenre("Jazz", of: song)
 		let info = try await readAudioInfo(song)
@@ -80,11 +73,64 @@ struct GenreFileTests {
 		#expect(abs(info.duration - 5) < 0.2)
 	}
 
+	@Test func refusesToLoseTags() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let plain = try await makeSong("plain.m4a", in: folder)
+		let song = folder.appendingPathComponent("song.m4a")
+		// ffmpeg writes custom m4a tags only with this flag, so the copy in setGenre loses the mood
+		try await runFfmpeg(["-i", plain.path, "-map", "0:a", "-c", "copy", "-movflags", "use_metadata_tags", "-metadata", "mood=Calm", song.path])
+		#expect(try await readAudioInfo(song).tags["mood"] == "Calm")
+
+		let before = try Data(contentsOf: song)
+		let error = await #expect(throws: ShellError.self) { try await setGenre("Rock", of: song) }
+		#expect(error?.message.contains("mood") == true)
+		#expect(try Data(contentsOf: song) == before)
+	}
+
+	@Test func editorSavesGenre() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.mp3", tags: ["title=Old", "artist=Boston", "genre=Rock"], in: folder)
+		let editor = Editor(genres: emptyGenres())
+		await editor.open(song)
+		#expect(editor.genre == "Rock")
+
+		editor.genre = "Jazz"
+		await editor.save(to: folder)
+		#expect(try await readAudioInfo(folder.appendingPathComponent("Boston - Old.mp3")).tags["genre"] == "Jazz")
+
+		editor.seek(2.5)
+		editor.split()
+		editor.parts[0].title = "One"
+		editor.parts[1].title = "Two"
+		await editor.save(to: folder)
+		for title in ["One", "Two"] {
+			#expect(try await readAudioInfo(folder.appendingPathComponent("Boston - \(title).mp3")).tags["genre"] == "Jazz")
+		}
+		editor.close()
+	}
+
+	@Test func libraryAppliesSuggestions() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let one = try await makeSong("one.mp3", tags: ["title=One", "artist=Boston"], in: folder)
+		let two = try await makeSong("two.mp3", tags: ["title=Two", "artist=Boston"], in: folder)
+		let library = Library(genres: emptyGenres(), request_gap: .zero) { title, _ in title == "One" ? "Rock" : "Jazz" }
+		await library.scan(folder)
+		await library.suggestGenres()
+		await library.applySuggestions()
+		#expect(try await readAudioInfo(one).tags["genre"] == "Rock")
+		#expect(try await readAudioInfo(two).tags["genre"] == "Jazz")
+		#expect(library.songs.isEmpty)
+		#expect(library.genres.names == ["Jazz", "Rock"])
+	}
+
 	@Test func libraryFindsAndTagsSongs() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
-		let opus = try await makeSong("opus", in: folder)
-		let mp3 = try await makeSong("mp3", in: folder)
+		let opus = try await makeSong("song.opus", in: folder)
+		let mp3 = try await makeSong("song.mp3", in: folder)
 		try await setGenre("Hip-Hop", of: mp3)
 
 		let library = Library(genres: emptyGenres())
