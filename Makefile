@@ -3,7 +3,7 @@ ZIP = build/TrackGet.zip
 BIN = .build/release/trackget
 VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
 
-# Swift Testing ships with Xcode, not the Command Line Tools
+# Swift Testing and the SwiftUI macros ship with Xcode, not the Command Line Tools
 XCODE_DIR = $(shell [ -d /Applications/Xcode.app ] && echo /Applications/Xcode.app/Contents/Developer)
 
 .PHONY: bootstrap build test lint icon app zip run install deploy clean
@@ -13,7 +13,7 @@ bootstrap:
 	swift package resolve
 
 build:
-	swift build -c release
+	$(if $(XCODE_DIR),DEVELOPER_DIR=$(XCODE_DIR)) swift build -c release
 
 test:
 	$(if $(XCODE_DIR),DEVELOPER_DIR=$(XCODE_DIR)) swift test
