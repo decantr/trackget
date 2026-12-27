@@ -98,10 +98,10 @@ struct EditorView: View {
 			Button("Split at \(editor.silence_cuts.count) Silences", action: editor.splitAtSilences)
 				.disabled(editor.silence_cuts.isEmpty)
 			Divider()
-			Button("Trim Non-Music Sections", action: editor.trimNonMusic)
-				.disabled(!editor.can_trim_non_music)
-			Button("Trim Silence", action: editor.trimSilence)
-				.disabled(!editor.can_trim_silence)
+			Button("Trim Non-Music Sections") { editor.trimTo(editor.non_music) }
+				.disabled(!editor.canTrimTo(editor.non_music))
+			Button("Trim Silence") { editor.trimTo(editor.silences) }
+				.disabled(!editor.canTrimTo(editor.silences))
 		}
 		.menuStyle(.borderlessButton)
 		.fixedSize()

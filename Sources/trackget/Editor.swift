@@ -315,24 +315,12 @@ final class Editor {
 		}
 	}
 
-	var can_trim_non_music: Bool {
-		non_music.contains { $0.start < 0.5 || $0.end > duration - 0.5 }
-	}
-
-	func trimNonMusic() {
-		trimTo(non_music)
-	}
-
-	var can_trim_silence: Bool {
-		silences.contains { $0.start < 0.5 || $0.end > duration - 0.5 }
-	}
-
-	func trimSilence() {
-		trimTo(silences)
+	func canTrimTo(_ spans: [Span]) -> Bool {
+		spans.contains { $0.start < 0.5 || $0.end > duration - 0.5 }
 	}
 
 	// Only spans that touch the start or end of the file trim; ones in the middle are splits
-	private func trimTo(_ spans: [Span]) {
+	func trimTo(_ spans: [Span]) {
 		if let leading = spans.first(where: { $0.start < 0.5 }) {
 			move(.start, to: leading.end)
 		}

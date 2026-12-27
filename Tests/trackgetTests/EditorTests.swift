@@ -178,7 +178,7 @@ struct EditorSuggestionTests {
 		#expect(editor.parts.map(\.title) == ["Song A", "Song B"])
 		#expect(editor.parts.map(\.artist) == ["Boston", "Boston"])
 
-		editor.trimNonMusic()
+		editor.trimTo(editor.non_music)
 		#expect(editor.trim_start == 2)
 		#expect(editor.trim_end == 18)
 		editor.close()
