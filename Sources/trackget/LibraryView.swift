@@ -31,11 +31,14 @@ struct LibraryView: View {
 					TableColumn("Title", value: \.title)
 					TableColumn("Artist", value: \.artist)
 					TableColumn("File", value: \.url.lastPathComponent)
+					TableColumn("Suggested genre", value: \.suggested_genre)
 				}
 				.disabled(library.busy)
 				HStack {
 					GenreField(genre: $library.genre, genres: library.genres)
 						.textFieldStyle(.roundedBorder)
+					Button("Suggest Genres") { Task { await library.suggestGenres() } }
+						.help("Searches Apple's music catalogue by title and artist")
 					Button("Select All") { library.selection = Set(library.songs.map(\.id)) }
 				}
 				.padding([.horizontal, .top])
@@ -60,6 +63,15 @@ struct LibraryView: View {
 				.truncationMode(.middle)
 				.help(library.status)
 			Spacer()
+			if library.suggesting {
+				Button("Stop", action: library.stopSuggesting)
+			}
+			if !library.selected_suggestions.isEmpty {
+				Button("Apply Suggestions (\(library.selected_suggestions.count))") {
+					Task { await library.applySuggestions() }
+				}
+				.disabled(library.busy)
+			}
 			Button(library.selection.isEmpty ? "Set Genre" : "Set Genre (\(library.selection.count))") {
 				Task { await library.tagSelected() }
 			}

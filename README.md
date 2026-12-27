@@ -27,9 +27,10 @@ folder to reinstall them.
 
 ## Genres
 
-Set a genre so players such as hi-pi can group the songs. Look Up fills it in
-when the site gives one; YouTube does not. The Library tab finds songs that have
-no genre and tags them in place.
+Set a genre so players such as hi-pi can group the songs. Look Up searches
+Apple's music catalogue for it, and uses the genre from the site if there is no
+match. The Library tab finds songs that have no genre, suggests one for each and
+tags them in place. The searches send the title and artist to Apple.
 
 ## Development
 

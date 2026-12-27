@@ -263,7 +263,8 @@ final class Model {
 			self.artists = guess.artists.joined(separator: "; ")
 			self.album = fields["album"] ?? ""
 			self.year = fields["year"] ?? ""
-			self.genre = self.genres.matched(fields["genre"] ?? "")
+			let apple_genre = await self.findAppleGenre(title: guess.title, artist: guess.artist)
+			self.genre = self.genres.matched(apple_genre ?? fields["genre"] ?? "")
 			let chapters = decodeChapters(fields["chapters"] ?? "")
 			self.chapter_count = chapters.count
 			self.parts = chapters.count < 2 ? [] : chapters.map { chapter in
@@ -273,6 +274,16 @@ final class Model {
 			self.split_parts = false
 			self.status = "Found \"\(self.artist) - \(self.title)\""
 				+ (chapters.count > 1 ? ", \(chapters.count) chapters" : "")
+		}
+	}
+
+	// A failed genre search must not fail the look-up
+	private func findAppleGenre(title: String, artist: String) async -> String? {
+		do {
+			return try await appleGenre(title: title, artist: artist)
+		} catch {
+			appendLog("!! Genre search failed: \(error.localizedDescription)")
+			return nil
 		}
 	}
 

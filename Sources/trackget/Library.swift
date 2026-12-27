@@ -5,6 +5,7 @@ struct UntaggedSong: Identifiable {
 	let url: URL
 	let title: String
 	let artist: String
+	var suggested_genre = ""
 
 	var id: URL { url }
 }
@@ -18,13 +19,71 @@ final class Library {
 	var busy = false
 	var progress: Double?
 	var status = ""
+	var suggesting = false
 	let genres: GenreList
+	@ObservationIgnored private let find_genre: (String, String) async throws -> String?
+	@ObservationIgnored private let request_gap: Duration
+	@ObservationIgnored private var stop_requested = false
 
-	init(genres: GenreList = GenreList()) {
+	// Apple allows about 20 searches a minute
+	init(
+		genres: GenreList = GenreList(),
+		request_gap: Duration = .seconds(3),
+		find_genre: @escaping (String, String) async throws -> String? = { try await appleGenre(title: $0, artist: $1) }
+	) {
 		self.genres = genres
+		self.request_gap = request_gap
+		self.find_genre = find_genre
 	}
 
 	var can_tag: Bool { !busy && !selection.isEmpty && !trimmed(genre).isEmpty }
+
+	var selected_suggestions: [UntaggedSong] {
+		songs.filter { selection.contains($0.id) && !$0.suggested_genre.isEmpty }
+	}
+
+	func suggestGenres() async {
+		let waiting = songs.filter { $0.suggested_genre.isEmpty }
+		guard !busy, !waiting.isEmpty else {
+			return
+		}
+		busy = true
+		suggesting = true
+		stop_requested = false
+		selection = []
+		var checked = 0
+		var failure: String?
+		for song in waiting {
+			if checked > 0 {
+				try? await Task.sleep(for: request_gap)
+			}
+			if stop_requested {
+				break
+			}
+			status = "Finding genre \(checked + 1) of \(waiting.count)…"
+			progress = Double(checked) / Double(waiting.count)
+			do {
+				let found = try await find_genre(song.title, song.artist)
+				if let found, let index = songs.firstIndex(where: { $0.id == song.id }) {
+					songs[index].suggested_genre = genres.matched(found)
+				}
+			} catch {
+				failure = error.localizedDescription
+				break
+			}
+			checked += 1
+		}
+		selection = Set(songs.filter { !$0.suggested_genre.isEmpty }.map(\.id))
+		status = "Found a genre for \(selection.count) of \(songs.count) songs" + (failure.map { ". Stopped: \($0)" } ?? "")
+		progress = nil
+		suggesting = false
+		busy = false
+	}
+
+	func stopSuggesting() {
+		stop_requested = true
+		status = "Stopping…"
+	}
 
 	func scan(_ folder: URL) async {
 		busy = true
@@ -82,28 +141,35 @@ final class Library {
 		guard can_tag else {
 			return
 		}
+		genre = genres.matched(genre)
+		await tag(songs.filter { selection.contains($0.id) }.map { ($0, genre) })
+	}
+
+	func applySuggestions() async {
+		guard !busy else {
+			return
+		}
+		await tag(selected_suggestions.map { ($0, genres.matched($0.suggested_genre)) })
+	}
+
+	private func tag(_ chosen: [(UntaggedSong, String)]) async {
 		busy = true
-		let name = genres.matched(genre)
-		genre = name
-		let chosen = songs.filter { selection.contains($0.id) }
 		var tagged = 0
 		var failure: String?
-		for (index, song) in chosen.enumerated() {
+		for (index, (song, name)) in chosen.enumerated() {
 			status = "Tagging \(index + 1) of \(chosen.count)…"
 			progress = Double(index) / Double(chosen.count)
 			do {
 				try await setGenre(name, of: song.url)
 				songs.removeAll { $0.id == song.id }
 				selection.remove(song.id)
+				genres.remember(name)
 				tagged += 1
 			} catch {
 				failure = "\(song.url.lastPathComponent): \(error.localizedDescription)"
 			}
 		}
-		if tagged > 0 {
-			genres.remember(name)
-		}
-		status = "Tagged \(tagged) of \(chosen.count) as \(name)" + (failure.map { ". \($0)" } ?? "")
+		status = "Tagged \(tagged) of \(chosen.count) songs" + (failure.map { ". \($0)" } ?? "")
 		progress = nil
 		busy = false
 	}
