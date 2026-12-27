@@ -9,6 +9,17 @@ func writeAudio(
 	range: (Double, Double?)? = nil,
 	log: (String) -> Void
 ) async throws {
+	let is_ogg = ["opus", "ogg", "oga"].contains(target.pathExtension.lowercased())
+	var cover_file: URL?
+	defer {
+		if let cover_file {
+			try? FileManager.default.removeItem(at: cover_file)
+		}
+	}
+	if is_ogg {
+		cover_file = try await oggCoverFile(source)
+	}
+
 	var arguments = ["-nostdin", "-y", "-v", "error"]
 	// Seeking on the input keeps the cover art stream, which starts at zero
 	if let (start, end) = range {
@@ -18,7 +29,15 @@ func writeAudio(
 		}
 	}
 	// Only audio and cover art: m4a keeps chapters in a data stream that ffmpeg cannot copy back
-	arguments += ["-i", source.path, "-map", "0:a", "-map", "0:v?", "-c", "copy"]
+	arguments += ["-i", source.path]
+	if let cover_file {
+		arguments += ["-f", "ffmetadata", "-i", cover_file.path, "-map_metadata", "1"]
+	}
+	arguments += ["-map", "0:a"]
+	if !is_ogg {
+		arguments += ["-map", "0:v?"]
+	}
+	arguments += ["-c", "copy"]
 	if range != nil {
 		arguments += ["-map_chapters", "-1"]
 	}
@@ -27,7 +46,6 @@ func writeAudio(
 		arguments += ["-c:a", "flac"]
 	}
 	// Ogg tags belong to the stream, and a copied stream tag wins over a container tag
-	let is_ogg = ["opus", "ogg", "oga"].contains(target.pathExtension.lowercased())
 	let tag_option = is_ogg ? "-metadata:s:a:0" : "-metadata"
 	for (key, value) in tags {
 		arguments += [tag_option, "\(key)=\(value.trimmingCharacters(in: .whitespacesAndNewlines))"]
@@ -48,8 +66,50 @@ func writeAudio(
 	}
 }
 
+// ffmpeg cannot write a cover art stream to Ogg, only the tag that holds the picture; a file avoids the argument size limit
+@MainActor
+private func oggCoverFile(_ source: URL) async throws -> URL? {
+	guard try await readAudioInfo(source).has_cover else {
+		return nil
+	}
+	let base = FileManager.default.temporaryDirectory.appendingPathComponent("trackget-cover-\(UUID().uuidString)")
+	let picture_file = base.appendingPathExtension("jpg")
+	defer { try? FileManager.default.removeItem(at: picture_file) }
+	let status = try await runProcess(
+		Tools.path("ffmpeg"),
+		["-nostdin", "-y", "-v", "error", "-i", source.path, "-map", "0:v:0", "-c", "copy", "-f", "image2", "-update", "1", picture_file.path]
+	)
+	guard status == 0 else {
+		throw ShellError(message: "Could not read the cover art of \(source.lastPathComponent)")
+	}
+	let metadata_file = base.appendingPathExtension("txt")
+	try oggCoverMetadata(Data(contentsOf: picture_file)).write(to: metadata_file, atomically: true, encoding: .utf8)
+	return metadata_file
+}
+
+func oggCoverMetadata(_ picture: Data) -> String {
+	let mime = picture.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? "image/png" : "image/jpeg"
+	let front_cover = 3
+	var block = Data()
+	func append(_ number: Int) {
+		withUnsafeBytes(of: UInt32(number).bigEndian) { block.append(contentsOf: $0) }
+	}
+	append(front_cover)
+	append(mime.utf8.count)
+	block.append(contentsOf: mime.utf8)
+	// No description; zero means unknown for width, height, depth and colour count
+	for _ in 0..<5 {
+		append(0)
+	}
+	append(picture.count)
+	block.append(picture)
+	let value = block.base64EncodedString().replacingOccurrences(of: "=", with: "\\=")
+	return ";FFMETADATA1\nMETADATA_BLOCK_PICTURE=\(value)\n"
+}
+
 struct AudioInfo {
 	let duration: Double
+	let has_cover: Bool
 	let chapters: [Chapter]
 	// Keys are lowercase, because flac and opus store tags in upper case
 	let tags: [String: String]
@@ -63,6 +123,7 @@ func readAudioInfo(_ file: URL) async throws -> AudioInfo {
 			let tags: [String: String]?
 		}
 		struct Stream: Decodable {
+			let codec_type: String?
 			let tags: [String: String]?
 		}
 		struct ProbeChapter: Decodable {
@@ -77,7 +138,7 @@ func readAudioInfo(_ file: URL) async throws -> AudioInfo {
 	var output = ""
 	let status = try await runProcess(
 		Tools.path("ffprobe"),
-		["-v", "error", "-select_streams", "a:0", "-show_chapters", "-show_entries", "format=duration:format_tags:stream_tags", "-of", "json", file.path]
+		["-v", "error", "-show_chapters", "-show_entries", "format=duration:format_tags:stream=codec_type:stream_tags", "-of", "json", file.path]
 	) { line in
 		output += line + "\n"
 	}
@@ -85,14 +146,16 @@ func readAudioInfo(_ file: URL) async throws -> AudioInfo {
 		throw ShellError(message: "Could not read \(file.lastPathComponent)")
 	}
 	// Ogg files keep their tags on the stream, other formats on the container
+	let audio = probe.streams?.first { $0.codec_type == "audio" }
 	var tags: [String: String] = [:]
-	for (key, value) in (probe.streams?.first?.tags ?? [:]).merging(probe.format.tags ?? [:], uniquingKeysWith: { $1 }) {
+	for (key, value) in (audio?.tags ?? [:]).merging(probe.format.tags ?? [:], uniquingKeysWith: { $1 }) {
 		tags[key.lowercased()] = value
 	}
 	let chapters = (probe.chapters ?? []).map { chapter in
 		Chapter(start_time: Double(chapter.start_time) ?? 0, end_time: Double(chapter.end_time) ?? 0, title: chapter.tags?["title"])
 	}
-	return AudioInfo(duration: Double(probe.format.duration ?? "") ?? 0, chapters: chapters, tags: tags)
+	let has_cover = probe.streams?.contains { $0.codec_type == "video" } ?? false
+	return AudioInfo(duration: Double(probe.format.duration ?? "") ?? 0, has_cover: has_cover, chapters: chapters, tags: tags)
 }
 
 // Streams decoded samples through a small buffer, so a long file never sits in memory
