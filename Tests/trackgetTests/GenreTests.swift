@@ -135,13 +135,16 @@ struct GenreFileTests {
 		defer { try? FileManager.default.removeItem(at: folder) }
 		let one = try await makeSong("one.mp3", tags: ["title=One", "artist=Boston"], in: folder)
 		let two = try await makeSong("two.mp3", tags: ["title=Two", "artist=Boston"], in: folder)
+		let three = try await makeSong("three.mp3", tags: ["title=Three", "artist=Boston"], in: folder)
 		let library = Library(genres: emptyGenres(), request_gap: .zero) { title, _ in title == "One" ? "Rock" : "Jazz" }
 		await library.scan(folder)
 		await library.suggestGenres()
+		library.selection.remove(try #require(library.songs.first { $0.title == "Three" }).id)
 		await library.applySuggestions()
 		#expect(try await readAudioInfo(one).tags["genre"] == "Rock")
 		#expect(try await readAudioInfo(two).tags["genre"] == "Jazz")
-		#expect(library.songs.isEmpty)
+		#expect(try await readAudioInfo(three).tags["genre"] == nil)
+		#expect(library.songs.map(\.title) == ["Three"])
 		#expect(library.genres.names == ["Jazz", "Rock"])
 	}
 
@@ -150,17 +153,19 @@ struct GenreFileTests {
 		defer { try? FileManager.default.removeItem(at: folder) }
 		let opus = try await makeSong("song.opus", in: folder)
 		let mp3 = try await makeSong("song.mp3", in: folder)
+		let unselected = try await makeSong("unselected.mp3", in: folder)
 		try await setGenre("Hip-Hop", of: mp3)
 
 		let library = Library(genres: emptyGenres())
 		await library.scan(folder)
-		#expect(library.songs.map(\.url.lastPathComponent) == ["song.opus"])
+		#expect(library.songs.map(\.url.lastPathComponent) == ["song.opus", "unselected.mp3"])
 		#expect(library.genres.names == ["Hip-Hop"])
 
-		library.selection = Set(library.songs.map(\.id))
+		library.selection = [library.songs[0].id]
 		library.genre = "hip hop"
 		await library.tagSelected()
-		#expect(library.songs.isEmpty)
+		#expect(library.songs.map(\.url.lastPathComponent) == ["unselected.mp3"])
+		#expect(try await readAudioInfo(unselected).tags["genre"] == nil)
 		#expect(try await readAudioInfo(opus).tags["genre"] == "Hip-Hop")
 	}
 }
