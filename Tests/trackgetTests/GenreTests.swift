@@ -148,6 +148,21 @@ struct GenreFileTests {
 		#expect(library.genres.names == ["Jazz", "Rock"])
 	}
 
+	@Test func libraryKeepsRefusedSongAndTagsTheRest() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		_ = try await makeSong("a-refused.flac", tags: ["title=One", "artist=A;B"], in: folder)
+		let song = try await makeSong("b-song.mp3", in: folder)
+		let library = Library(genres: emptyGenres())
+		await library.scan(folder)
+		library.selection = Set(library.songs.map(\.id))
+		library.genre = "Rock"
+		await library.tagSelected()
+		#expect(library.songs.map(\.url.lastPathComponent) == ["a-refused.flac"])
+		#expect(library.status.contains("a-refused.flac"))
+		#expect(try await readAudioInfo(song).tags["genre"] == "Rock")
+	}
+
 	@Test func libraryFindsAndTagsSongs() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }

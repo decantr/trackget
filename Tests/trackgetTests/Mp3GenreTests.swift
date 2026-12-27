@@ -6,7 +6,7 @@ struct Mp3GenreTests {
 	private let audio: [UInt8] = [0xFF, 0xFB, 0x90, 0x00, 1, 2, 3]
 
 	private func frame(_ id: String, _ body: [UInt8]) -> [UInt8] {
-		Array(id.utf8) + [0, 0, 0, UInt8(body.count), 0, 0] + body
+		Array(id.utf8) + [0, 0, UInt8(body.count >> 8), UInt8(body.count & 0xFF), 0, 0] + body
 	}
 
 	private func file(version: UInt8, flags: UInt8 = 0, frames: [UInt8], padding: Int) -> Data {
@@ -26,6 +26,12 @@ struct Mp3GenreTests {
 		let source = file(version: version, frames: frame("TCON", [0] + "Pop".utf8) + kept, padding: 50)
 		let result = try mp3WithGenre(source, genre: "Rock")
 		#expect(result == file(version: version, frames: kept + frame("TCON", [0] + "Rock".utf8), padding: 49))
+	}
+
+	@Test func keepsLargeVersion3Frames() throws {
+		let cover = frame("APIC", [UInt8](repeating: 7, count: 200))
+		let result = try mp3WithGenre(file(version: 3, frames: cover + kept, padding: 50), genre: "Rock")
+		#expect(result == file(version: 3, frames: cover + kept + frame("TCON", [0] + "Rock".utf8), padding: 35))
 	}
 
 	@Test func growsTagWithoutRoom() throws {
