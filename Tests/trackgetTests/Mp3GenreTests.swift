@@ -11,7 +11,8 @@ struct Mp3GenreTests {
 
 	private func file(version: UInt8, flags: UInt8 = 0, frames: [UInt8], padding: Int) -> Data {
 		let size = frames.count + padding
-		return Data(Array("ID3".utf8) + [version, 0, flags, 0, 0, UInt8(size >> 7), UInt8(size & 0x7F)] + frames + [UInt8](repeating: 0, count: padding) + audio)
+		let header: [UInt8] = Array("ID3".utf8) + [version, 0, flags, 0, 0, UInt8(size >> 7), UInt8(size & 0x7F)]
+		return Data(header + frames + [UInt8](repeating: 0, count: padding) + audio)
 	}
 
 	private var kept: [UInt8] {

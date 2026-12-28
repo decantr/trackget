@@ -40,7 +40,8 @@ func mp3WithGenre(_ file: Data, genre: String) throws -> Data {
 
 private func id3Tag(version: UInt8, frames: [UInt8], at_least old_size: Int) -> [UInt8] {
 	let size = frames.count <= old_size ? old_size : frames.count + 1024
-	return Array("ID3".utf8) + [version, 0, 0] + sevenBitBytes(size) + frames + [UInt8](repeating: 0, count: size - frames.count)
+	let header: [UInt8] = Array("ID3".utf8) + [version, 0, 0] + sevenBitBytes(size)
+	return header + frames + [UInt8](repeating: 0, count: size - frames.count)
 }
 
 private func genreFrame(_ genre: String, version: UInt8) -> [UInt8] {
