@@ -288,7 +288,7 @@ final class Model {
 				return ResolvedTrack(guess: guess, genre: try await appleMatch(title: guess.title, artist: guess.artist)?.genre)
 			}
 			return try await resolveTrack(guess, find_match: appleMatch) {
-				try await modelGuess(videoTitle: video_title, uploader: uploader, featured: guess.featured)
+				try await modelGuess(videoTitle: video_title, uploader: uploader)
 			}
 		} catch {
 			appendLog("!! Song search failed: \(error.localizedDescription)")

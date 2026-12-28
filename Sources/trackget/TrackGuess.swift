@@ -68,10 +68,17 @@ private func removeNoise(_ text: String) -> String {
 	return result
 }
 
+func bracketedGuests(_ video_title: String) -> [String] {
+	removeNoise(video_title).firstMatch(of: bracketed_featuring).map { splitArtists(String($0.1)) } ?? []
+}
+
+private var bracketed_featuring: Regex<(Substring, Substring)> {
+	/(?i)\s*[\(\[](?:ft\.?|feat\.?|featuring)\s+([^\)\]]+)[\)\]]/
+}
+
 // Returns the text without the featuring clause, plus the featured artists
 private func extractFeaturing(_ text: String) -> (String, String?) {
-	let in_brackets = /(?i)\s*[\(\[](?:ft\.?|feat\.?|featuring)\s+([^\)\]]+)[\)\]]/
-	if let match = text.firstMatch(of: in_brackets) {
+	if let match = text.firstMatch(of: bracketed_featuring) {
 		let rest = text.replacingCharacters(in: match.range, with: "")
 		return (rest, collapseSpaces(String(match.1)))
 	}

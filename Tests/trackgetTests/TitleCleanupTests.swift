@@ -17,7 +17,9 @@ struct ResolveTrackTests {
 	}
 
 	@Test func usesModelResultThatAppleKnows() async throws {
-		let track = try await resolveTrack(guess, find_match: { title, _ in title == "Hurt" ? AppleMatch(artist: "Johnny Cash", genre: "Country") : nil }) { named }
+		let track = try await resolveTrack(guess, find_match: { title, artist in
+			title == "Hurt" && artist == "johnny cash" ? AppleMatch(artist: "Johnny Cash", genre: "Country") : nil
+		}) { named }
 		#expect(track == ResolvedTrack(guess: TrackGuess(artist: "Johnny Cash", title: "Hurt"), genre: "Country"))
 	}
 
@@ -31,14 +33,30 @@ struct TrackFromModelTests {
 	@Test(arguments: [
 		("Creep", "Radiohead Perform \"Creep\" Live on September 14, 1993", "Creep (Live)"),
 		("Live and Let Die", "Wings Live and Let Die live 1976", "Live and Let Die"),
-		("Alive", "Pearl Jam Alive official", "Alive"),
+		("Hello", "Oliver Hello official", "Hello"),
 	])
 	func addsLiveNote(title: String, video_title: String, expected: String) {
-		#expect(trackFromModel(title: title, artist: "A", videoTitle: video_title, featured: []).title == expected)
+		#expect(trackFromModel(title: title, artist: "A", videoTitle: video_title)?.title == expected)
 	}
 
-	@Test func keepsFeaturedArtists() {
-		let track = trackFromModel(title: "Get Lucky", artist: "Daft Punk", videoTitle: "", featured: ["Pharrell Williams"])
-		#expect(track == TrackGuess(artist: "Daft Punk", title: "Get Lucky (feat. Pharrell Williams)", featured: ["Pharrell Williams"]))
+	@Test func ignoresLiveInTheArtistName() {
+		let track = trackFromModel(title: "Lightning Crashes", artist: "Live", videoTitle: "Lightning Crashes by Live lyrics")
+		#expect(track?.title == "Lightning Crashes")
+	}
+
+	@Test func keepsOnlyGuestsInBrackets() {
+		let expected = TrackGuess(artist: "Daft Punk", title: "Get Lucky (feat. Pharrell Williams)", featured: ["Pharrell Williams"])
+		#expect(trackFromModel(title: "Get Lucky", artist: "Daft Punk", videoTitle: "Daft Punk Get Lucky (ft. Pharrell Williams)") == expected)
+		let unclear = trackFromModel(title: "Get Lucky", artist: "Daft Punk", videoTitle: "Daft Punk ft. Pharrell Williams Get Lucky lyrics")
+		#expect(unclear == TrackGuess(artist: "Daft Punk", title: "Get Lucky"))
+	}
+
+	@Test(arguments: ["Hurt Johnny Cash cover", "Hurt covered by Jane", "Hurt (Jane Remix)", "Hurt KARAOKE", "Hurt instrumental"])
+	func refusesToDropVersionWords(video_title: String) {
+		#expect(trackFromModel(title: "Hurt", artist: "Johnny Cash", videoTitle: video_title) == nil)
+	}
+
+	@Test func keepsVersionWordsInTheTitle() {
+		#expect(trackFromModel(title: "Cover Me", artist: "Bruce Springsteen", videoTitle: "Bruce Springsteen Cover Me")?.title == "Cover Me")
 	}
 }

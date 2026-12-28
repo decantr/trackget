@@ -34,7 +34,7 @@ private struct NamedSong {
 	var title: String
 }
 
-func modelGuess(videoTitle video_title: String, uploader: String, featured: [String]) async throws -> TrackGuess? {
+func modelGuess(videoTitle video_title: String, uploader: String) async throws -> TrackGuess? {
 	guard SystemLanguageModel.default.isAvailable else {
 		return nil
 	}
@@ -46,11 +46,22 @@ func modelGuess(videoTitle video_title: String, uploader: String, featured: [Str
 		generating: NamedSong.self,
 		options: GenerationOptions(temperature: 0)
 	).content
-	return trackFromModel(title: answer.title, artist: answer.artist, videoTitle: video_title, featured: featured)
+	return trackFromModel(title: answer.title, artist: answer.artist, videoTitle: video_title)
 }
 
-func trackFromModel(title: String, artist: String, videoTitle video_title: String, featured: [String]) -> TrackGuess {
+func trackFromModel(title: String, artist: String, videoTitle video_title: String) -> TrackGuess? {
+	// Without this word a cover or remix would match the original song
+	guard versionWords(video_title).isSubset(of: versionWords(title)) else {
+		return nil
+	}
 	let is_live = /(?i)\blive\b/
-	let live_note = video_title.contains(is_live) && !title.contains(is_live) ? " (Live)" : ""
-	return trackFromMetadata(track: trimmed(title) + live_note, artists: [trimmed(artist)] + featured)
+	let needs_live_note = video_title.contains(is_live) && !title.contains(is_live) && !artist.contains(is_live)
+	return trackFromMetadata(
+		track: trimmed(title) + (needs_live_note ? " (Live)" : ""),
+		artists: [trimmed(artist)] + bracketedGuests(video_title)
+	)
+}
+
+private func versionWords(_ text: String) -> Set<String> {
+	Set(text.lowercased().matches(of: /\b(cover|remix|mix|karaoke|instrumental)(s|ed|es)?\b/).map { String($0.1) })
 }
