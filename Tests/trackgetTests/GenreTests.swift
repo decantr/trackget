@@ -171,19 +171,21 @@ struct GenreFileTests {
 		editor.close()
 	}
 
-	@Test func libraryAppliesSuggestions() async throws {
+	private let tags_without_genre = ["artist=Boston", "album=Debut", "album_artist=Boston", "date=1976", "track=1/8"]
+
+	@Test func libraryAppliesDetails() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
-		let one = try await makeSong("one.mp3", tags: ["title=One", "artist=Boston"], in: folder)
-		let two = try await makeSong("two.mp3", tags: ["title=Two", "artist=Boston"], in: folder)
-		let three = try await makeSong("three.mp3", tags: ["title=Three", "artist=Boston"], in: folder)
-		let library = Library(genres: emptyGenres(), request_gap: .zero) { title, artist in
-			artist == "Boston" ? (title == "One" ? "Rock" : "Jazz") : nil
-		}
+		let one = try await makeSong("one.mp3", tags: ["title=One"] + tags_without_genre, in: folder)
+		let two = try await makeSong("two.mp3", tags: ["title=Two"] + tags_without_genre, in: folder)
+		let three = try await makeSong("three.mp3", tags: ["title=Three"] + tags_without_genre, in: folder)
+		let library = Library(genres: emptyGenres(), find_match: { title, artist in
+			AppleMatch(artist: artist, genre: title == "One" ? "Rock" : "Jazz")
+		})
 		await library.scan(folder)
-		await library.suggestGenres()
+		await library.findDetails()
 		library.selection.remove(try #require(library.songs.first { $0.title == "Three" }).id)
-		await library.applySuggestions()
+		await library.applyDetails()
 		#expect(try await readAudioInfo(one).tags["genre"] == "Rock")
 		#expect(try await readAudioInfo(two).tags["genre"] == "Jazz")
 		#expect(try await readAudioInfo(three).tags["genre"] == nil)
@@ -191,16 +193,36 @@ struct GenreFileTests {
 		#expect(library.genres.names == ["Jazz", "Rock"])
 	}
 
+	@Test func libraryFillsAlbumAndKeepsSongsWithMissingTags() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let one = try await makeSong("one.mp3", tags: ["title=One", "artist=Boston", "genre=Pop"], in: folder)
+		let two = try await makeSong("two.mp3", tags: ["title=Two", "artist=Boston"], in: folder)
+		let album = AppleAlbum(name: "Debut", artist: "Boston", release_date: "1976-08-25", track_number: "1/8", disc_count: 1, disc_number: "1/1")
+		let library = Library(genres: emptyGenres(), find_match: { title, artist in
+			AppleMatch(artist: artist, genre: "Rock", albums: title == "One" ? [album] : [])
+		})
+		await library.scan(folder)
+		await library.findDetails()
+		await library.applyDetails()
+		let tags = try await readAudioInfo(one).tags
+		#expect(["genre", "album", "album_artist", "date", "track", "disc"].map { tags[$0] } == ["Pop", "Debut", "Boston", "1976", "1/8", "1/1"])
+		#expect(try await readAudioInfo(two).tags["genre"] == "Rock")
+		#expect(library.songs.map(\.title) == ["Two"])
+		#expect(library.songs[0].missing_text == "album, album artist, year, track")
+		#expect(library.songs[0].new_tags.isEmpty)
+	}
+
 	@Test func libraryKeepsRefusedSongAndTagsTheRest() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
 		_ = try await makeSong("a-refused.flac", tags: ["title=One", "artist=A;B"], in: folder)
-		let song = try await makeSong("b-song.mp3", in: folder)
+		let song = try await makeSong("b-song.mp3", tags: tags_without_genre, in: folder)
 		let library = Library(genres: emptyGenres())
 		await library.scan(folder)
 		library.selection = Set(library.songs.map(\.id))
 		library.genre = "Rock"
-		await library.tagSelected()
+		await library.setGenre()
 		#expect(library.songs.map(\.url.lastPathComponent) == ["a-refused.flac"])
 		#expect(library.status.contains("a-refused.flac"))
 		#expect(try await readAudioInfo(song).tags["genre"] == "Rock")
@@ -221,9 +243,9 @@ struct GenreFileTests {
 	@Test func libraryFindsAndTagsSongs() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
-		let opus = try await makeSong("song.opus", in: folder)
-		let mp3 = try await makeSong("song.mp3", in: folder)
-		let unselected = try await makeSong("unselected.mp3", in: folder)
+		let opus = try await makeSong("song.opus", tags: tags_without_genre, in: folder)
+		let mp3 = try await makeSong("song.mp3", tags: tags_without_genre, in: folder)
+		let unselected = try await makeSong("unselected.mp3", tags: tags_without_genre, in: folder)
 		try await setTags(["genre": "Hip-Hop"], of: mp3)
 
 		let library = Library(genres: emptyGenres())
@@ -233,7 +255,7 @@ struct GenreFileTests {
 
 		library.selection = [library.songs[0].id]
 		library.genre = "hip hop"
-		await library.tagSelected()
+		await library.setGenre()
 		#expect(library.songs.map(\.url.lastPathComponent) == ["unselected.mp3"])
 		#expect(try await readAudioInfo(unselected).tags["genre"] == nil)
 		#expect(try await readAudioInfo(opus).tags["genre"] == "Hip-Hop")

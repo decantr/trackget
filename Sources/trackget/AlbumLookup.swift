@@ -10,6 +10,7 @@ struct AppleAlbum: Equatable, Identifiable {
 	var disc_number = ""
 	var cover_url: URL?
 	var is_same_recording = true
+	var seconds: Double?
 
 	var id: String { name }
 
@@ -42,7 +43,8 @@ func albumChoices(from songs: [AppleSong], title: String, artist: String) -> [Ap
 			disc_count: song.discCount ?? 1,
 			disc_number: numberWithTotal(song.discNumber, song.discCount),
 			cover_url: song.artworkUrl100.flatMap { URL(string: $0.replacingOccurrences(of: "100x100", with: "1200x1200")) },
-			is_same_recording: matchKey(withoutCredits(song.trackName)) == wanted_title && !hasVersionNote(song.trackName)
+			is_same_recording: matchKey(withoutCredits(song.trackName)) == wanted_title && !hasVersionNote(song.trackName),
+			seconds: song.trackTimeMillis.map { Double($0) / 1000 }
 		)
 	}
 	var names: Set<String> = []
@@ -58,6 +60,23 @@ private func numberWithTotal(_ number: Int?, _ total: Int?) -> String {
 
 private func sortKey(_ album: AppleAlbum) -> (Int, Int, String) {
 	(album.is_same_recording ? 0 : 1, album.disc_count > 1 ? 1 : 0, album.release_date)
+}
+
+@MainActor
+func originalAlbum(from choices: [AppleAlbum], videoTitle video_title: String, title: String, artist: String) async throws -> AppleAlbum? {
+	guard isOriginalVersion(videoTitle: video_title, title: title, artist: artist) else {
+		return nil
+	}
+	let albums = choices.filter(\.is_same_recording)
+	return try await chooseAlbum(from: albums, artist: artist) {
+		try await modelAlbum(from: albums, title: title, artist: artist)
+	}
+}
+
+// A file can be cut or have an intro, so a length that fits nothing says nothing
+func fitsOnlyOtherRecording(_ seconds: Double, _ albums: [AppleAlbum]) -> Bool {
+	let fitting = albums.filter { album in album.seconds.map { abs($0 - seconds) <= 2 } ?? false }
+	return !fitting.isEmpty && !fitting.contains(where: \.is_same_recording)
 }
 
 // An empty album is easier to notice than a wrong one, so the rules and the model must agree

@@ -33,14 +33,21 @@ Intelligence model on the Mac.
 
 Set a genre so players such as hi-pi can group the songs. Look Up searches
 Apple's music catalogue for it, and uses the genre from the site if there is no
-match. The Library tab finds songs that have no genre, suggests one for each and
-tags them in place. The searches send the title and artist to Apple.
+match. The searches send the title and artist to Apple.
 
 When the site gives no album, Look Up also fills in the album, year, track and
 disc number from Apple. It leaves them alone for live versions, covers and
 remixes, and when it is not sure which album is the original. With an Apple
 album, the file gets the square album cover instead of the video thumbnail.
 Click the album under Genre to choose another one.
+
+## Library
+
+The Library tab finds songs that miss a genre, album, album artist, year or
+track number, and searches Apple's catalogue for them. It shows what it found
+and writes it only when you apply it. It never replaces a tag that a song
+already has. Apple allows about 20 searches a minute, so a large folder takes a
+while.
 
 ## Development
 

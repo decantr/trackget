@@ -7,7 +7,7 @@ struct AlbumChoicesTests {
 		AppleSong(
 			artistName: artist, trackName: track, primaryGenreName: "Rock", collectionName: album,
 			collectionArtistName: album_artist, releaseDate: "1977-02-04T08:00:00Z", trackNumber: 2, trackCount: 11, discNumber: 1, discCount: discs,
-			artworkUrl100: "https://a.example/cover.jpg/100x100bb.jpg"
+			artworkUrl100: "https://a.example/cover.jpg/100x100bb.jpg", trackTimeMillis: 257_800
 		)
 	}
 
@@ -15,7 +15,7 @@ struct AlbumChoicesTests {
 		let albums = albumChoices(from: [song("Fleetwood Mac", "Dreams")], title: "Dreams", artist: "fleetwood mac")
 		let cover_url = URL(string: "https://a.example/cover.jpg/1200x1200bb.jpg")
 		#expect(albums == [
-			AppleAlbum(name: "Rumours", artist: "Fleetwood Mac", release_date: "1977-02-04", track_number: "2/11", disc_count: 1, disc_number: "1/1", cover_url: cover_url),
+			AppleAlbum(name: "Rumours", artist: "Fleetwood Mac", release_date: "1977-02-04", track_number: "2/11", disc_count: 1, disc_number: "1/1", cover_url: cover_url, seconds: 257.8),
 		])
 		#expect(albums.first?.year == "1977")
 	}
@@ -88,6 +88,13 @@ struct ChooseAlbumTests {
 		#expect(try await choose(albums, model_choice: albums[1]) == nil)
 		#expect(try await choose(albums, model_choice: nil) == nil)
 		#expect(try await choose([album("Greatest Hits", "1977-01-01")], model_choice: nil) == nil)
+	}
+
+	@Test func ignoresAlbumsOfOtherRecordings() async throws {
+		var other = album("Tusk", "1979-10-12")
+		#expect(try await originalAlbum(from: [other], videoTitle: "Dreams", title: "Dreams", artist: "A") == other)
+		other.is_same_recording = false
+		#expect(try await originalAlbum(from: [other], videoTitle: "Dreams", title: "Dreams", artist: "A") == nil)
 	}
 
 	@Test func prefersPlainEditionWithoutAskingTheModel() async throws {

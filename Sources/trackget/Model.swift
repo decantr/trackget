@@ -330,15 +330,8 @@ final class Model {
 	}
 
 	private func findAlbum(_ track: ResolvedTrack, video_title: String) async -> AppleAlbum? {
-		let guess = track.guess
-		guard isOriginalVersion(videoTitle: video_title, title: guess.title, artist: guess.artist) else {
-			return nil
-		}
-		let albums = track.albums.filter(\.is_same_recording)
 		do {
-			return try await chooseAlbum(from: albums, artist: guess.artist) {
-				try await modelAlbum(from: albums, title: guess.title, artist: guess.artist)
-			}
+			return try await originalAlbum(from: track.albums, videoTitle: video_title, title: track.guess.title, artist: track.guess.artist)
 		} catch {
 			appendLog("!! Album search failed: \(error.localizedDescription)")
 			return nil

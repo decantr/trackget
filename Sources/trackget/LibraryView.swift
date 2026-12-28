@@ -15,7 +15,7 @@ struct LibraryView: View {
 					.truncationMode(.head)
 				Spacer()
 				Button("Choose…", action: chooseFolder)
-				Button("Find Songs Without a Genre") {
+				Button("Find Songs with Missing Tags") {
 					Task { await library.scan(URL(fileURLWithPath: folder)) }
 				}
 			}
@@ -23,21 +23,23 @@ struct LibraryView: View {
 			.disabled(library.busy)
 
 			if library.songs.isEmpty {
-				ContentUnavailableView("No songs to tag", systemImage: "music.note.list", description: Text("Songs without a genre are listed here after a search."))
+				ContentUnavailableView("No songs to tag", systemImage: "music.note.list", description: Text("Songs with missing tags are listed here after a search."))
 					.frame(maxWidth: .infinity, maxHeight: .infinity)
 			} else {
 				Table(library.songs, selection: $library.selection) {
 					TableColumn("Title", value: \.title)
 					TableColumn("Artist", value: \.artist)
 					TableColumn("File", value: \.url.lastPathComponent)
-					TableColumn("Suggested genre", value: \.suggested_genre)
+					TableColumn("Missing", value: \.missing_text)
+					TableColumn("New genre", value: \.new_genre)
+					TableColumn("New album", value: \.new_album)
 				}
 				.disabled(library.busy)
 				HStack {
 					GenreField(genre: $library.genre, genres: library.genres)
 						.textFieldStyle(.roundedBorder)
-					Button("Suggest Genres") { Task { await library.suggestGenres() } }
-						.help("Searches Apple's music catalogue by title and artist")
+					Button("Find Details") { Task { await library.findDetails() } }
+						.help("Searches Apple's music catalogue by title and artist. It never replaces a tag that a song already has.")
 					Button("Select All") { library.selection = Set(library.songs.map(\.id)) }
 				}
 				.padding([.horizontal, .top])
@@ -58,20 +60,20 @@ struct LibraryView: View {
 				.truncationMode(.middle)
 				.help(library.status)
 			Spacer()
-			if library.suggesting {
-				Button("Stop", action: library.stopSuggesting)
+			if library.searching {
+				Button("Stop", action: library.stopSearching)
 			}
-			if !library.selected_suggestions.isEmpty {
-				Button("Apply Suggestions (\(library.selected_suggestions.count))") {
-					Task { await library.applySuggestions() }
+			if !library.selected_details.isEmpty {
+				Button("Apply Details (\(library.selected_details.count))") {
+					Task { await library.applyDetails() }
 				}
 				.disabled(library.busy)
 			}
-			Button(library.selection.isEmpty ? "Set Genre" : "Set Genre (\(library.selection.count))") {
-				Task { await library.tagSelected() }
+			Button(library.selected_without_genre.isEmpty ? "Set Genre" : "Set Genre (\(library.selected_without_genre.count))") {
+				Task { await library.setGenre() }
 			}
 			.keyboardShortcut(.defaultAction)
-			.disabled(!library.can_tag)
+			.disabled(!library.can_set_genre)
 		}
 		.padding()
 	}

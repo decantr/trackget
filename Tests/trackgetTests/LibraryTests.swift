@@ -1,0 +1,164 @@
+import Foundation
+import Testing
+@testable import trackget
+
+private let rumours = AppleAlbum(name: "Rumours", artist: "Fleetwood Mac", release_date: "1977-02-04", track_number: "2/11", disc_count: 1, disc_number: "1/1")
+
+private func song(_ tags: [String: String] = [:], file: String = "song", duration: Double = 257) -> LibrarySong {
+	LibrarySong(url: URL(fileURLWithPath: "/music/\(file).mp3"), duration: duration, tags: tags)
+}
+
+struct NewTagsTests {
+	private let all = ["genre": "Rock", "album": "Rumours", "album_artist": "Fleetwood Mac", "date": "1977", "track": "2/11", "disc": "1/1"]
+
+	@Test func listsMissingTags() {
+		#expect(song().missing == ["genre", "album", "album artist", "year", "track"])
+		#expect(song(all.merging(["disc": "", "track": " "]) { $1 }).missing == ["track"])
+	}
+
+	@Test func fillsAllMissingTags() {
+		#expect(newTags(for: song(), genre: "Rock", album: rumours) == all)
+		#expect(newTags(for: song(), genre: "", album: nil).isEmpty)
+	}
+
+	@Test func neverReplacesTags() {
+		let tags = ["genre": "Pop", "album": "Mine", "date": "2004", "track": "2"]
+		#expect(newTags(for: song(tags), genre: "Rock", album: rumours) == ["album_artist": "Fleetwood Mac", "disc": "1/1"])
+	}
+
+	@Test func skipsDiscOfAnotherEdition() {
+		#expect(newTags(for: song(["track": "9/20"]), genre: "", album: rumours)["disc"] == nil)
+	}
+}
+
+struct SongLengthTests {
+	private func album(_ seconds: Double?, same_recording: Bool) -> AppleAlbum {
+		AppleAlbum(name: "A", artist: "A", release_date: "1977", track_number: "1", disc_count: 1, is_same_recording: same_recording, seconds: seconds)
+	}
+
+	@Test func findsLengthOfAnotherRecording() {
+		let albums = [album(257, same_recording: true), album(310, same_recording: false), album(nil, same_recording: false)]
+		#expect(fitsOnlyOtherRecording(311, albums))
+		#expect(!fitsOnlyOtherRecording(257, albums))
+		#expect(!fitsOnlyOtherRecording(200, albums))
+		#expect(!fitsOnlyOtherRecording(257, albums + [album(257, same_recording: false)]))
+	}
+}
+
+struct SearchLimitTests {
+	@Test func allowsSetThenWaitsForTheOldest() {
+		let start = ContinuousClock.now
+		var limit = SearchLimit(count: 2, window: .seconds(60))
+		limit.record(at: start)
+		#expect(limit.wait(at: start) == .zero)
+		limit.record(at: start + .seconds(10))
+		#expect(limit.wait(at: start + .seconds(20)) == .seconds(40))
+		#expect(limit.wait(at: start + .seconds(61)) == .zero)
+		limit.record(at: start + .seconds(61))
+		#expect(limit.wait(at: start + .seconds(61)) == .seconds(9))
+	}
+}
+
+@MainActor
+struct LibrarySearchTests {
+	private func library(
+		limit: SearchLimit = SearchLimit(count: 18, window: .seconds(60)),
+		_ find_match: @escaping (String, String) async throws -> AppleMatch?
+	) -> Library {
+		let library = Library(genres: GenreList(defaults: nil), limit: limit, find_match: find_match)
+		library.songs = ["One", "Two", "Three"].map { song(["title": $0, "artist": "Boston"], file: $0) }
+		return library
+	}
+
+	private func genres(_ library: Library) -> [String] {
+		library.songs.map(\.new_genre)
+	}
+
+	private let rock = AppleMatch(artist: "Boston", genre: "Rock")
+
+	@Test func selectsSongsWithDetails() async {
+		let library = library { title, _ in title == "Two" ? nil : rock }
+		await library.findDetails()
+		#expect(genres(library) == ["Rock", "", "Rock"])
+		#expect(library.selection == Set([library.songs[0].id, library.songs[2].id]))
+		#expect(!library.busy)
+
+		library.selection = Set(library.songs.map(\.id))
+		#expect(library.selected_details.map(\.title) == ["One", "Three"])
+	}
+
+	@Test func suggestsKnownSpelling() async {
+		let library = library { _, _ in AppleMatch(artist: "Boston", genre: "Hip Hop") }
+		library.genres.remember("Hip-Hop")
+		await library.findDetails()
+		#expect(genres(library) == ["Hip-Hop", "Hip-Hop", "Hip-Hop"])
+	}
+
+	@Test func keepsDetailsWhenSearchFails() async {
+		let library = library { title, _ in
+			if title == "Two" {
+				throw HTTPError(status: 403, address: "itunes.apple.com")
+			}
+			return rock
+		}
+		await library.findDetails()
+		#expect(genres(library) == ["Rock", "", ""])
+		#expect(library.status.contains("403"))
+		#expect(!library.busy)
+	}
+
+	@Test func stopsAndContinues() async {
+		var searched: [String] = []
+		var library: Library!
+		library = self.library { title, _ in
+			searched.append(title)
+			if title == "One" {
+				library.stopSearching()
+			}
+			return rock
+		}
+		await library.findDetails()
+		#expect(genres(library) == ["Rock", "", ""])
+
+		await library.findDetails()
+		#expect(genres(library) == ["Rock", "Rock", "Rock"])
+		#expect(searched == ["One", "Two", "Three"])
+	}
+
+	@Test func stopsWhileItWaitsForTheLimit() async {
+		let library = library(limit: SearchLimit(count: 1, window: .seconds(60))) { _, _ in rock }
+		let search = Task { await library.findDetails() }
+		while !library.status.contains("next search") && library.selection.isEmpty {
+			await Task.yield()
+		}
+		library.stopSearching()
+		await search.value
+		#expect(genres(library) == ["Rock", "", ""])
+		#expect(!library.busy)
+	}
+
+	@Test func choosesAlbum() async {
+		let live = AppleAlbum(name: "Rumours (Live)", artist: "Fleetwood Mac", release_date: "1980", track_number: "1", disc_count: 1, is_same_recording: false, seconds: 310)
+		let library = library { _, _ in AppleMatch(artist: "Fleetwood Mac", genre: nil, albums: [rumours, live]) }
+		library.songs = [
+			song(["title": "Dreams", "artist": "Fleetwood Mac"], file: "plain"),
+			song(["title": "Dreams", "artist": "Fleetwood Mac"], file: "Dreams (Live)"),
+			song(["title": "Dreams", "artist": "Fleetwood Mac"], file: "long", duration: 310),
+			song(["title": "Dreams", "artist": "Fleetwood Mac", "album": "Rumours (Live)"], file: "live album"),
+			song(["title": "Dreams", "artist": "Fleetwood Mac", "album": "Tusk"], file: "other album"),
+		]
+		await library.findDetails()
+		#expect(library.songs.map(\.new_album) == ["Rumours", "", "", "", ""])
+		#expect(library.songs.map { $0.new_tags["track"] } == ["2/11", nil, nil, "1", nil])
+	}
+
+	@Test func setsGenreOnlyWhereItIsMissing() {
+		let library = library { _, _ in nil }
+		library.songs[1].tags["genre"] = "Jazz"
+		library.selection = Set(library.songs.map(\.id))
+		#expect(library.selected_without_genre.map(\.title) == ["One", "Three"])
+		#expect(!library.can_set_genre)
+		library.genre = "Rock"
+		#expect(library.can_set_genre)
+	}
+}

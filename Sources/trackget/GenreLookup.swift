@@ -12,6 +12,7 @@ struct AppleSong: Decodable {
 	var discNumber: Int?
 	var discCount: Int?
 	var artworkUrl100: String?
+	var trackTimeMillis: Int?
 }
 
 struct AppleMatch: Equatable {
