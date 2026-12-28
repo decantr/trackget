@@ -11,6 +11,7 @@ func writeAudio(
 ) async throws {
 	let ext = target.pathExtension.lowercased()
 	let is_ogg = ["opus", "ogg", "oga"].contains(ext)
+	let uses_vorbis_tags = is_ogg || ext == "flac"
 	var cover_file: URL?
 	defer {
 		if let cover_file {
@@ -48,7 +49,7 @@ func writeAudio(
 	}
 	// Ogg tags belong to the stream, and a copied stream tag wins over a container tag
 	let tag_option = is_ogg ? "-metadata:s:a:0" : "-metadata"
-	for (key, value) in tags {
+	for (key, value) in uses_vorbis_tags ? tags.flatMap(vorbisTags) : tags {
 		arguments += [tag_option, "\(key)=\(trimmed(value))"]
 	}
 	if ext == "mp3" {
@@ -65,6 +66,16 @@ func writeAudio(
 		try? FileManager.default.removeItem(at: target)
 		throw ShellError(message: "ffmpeg failed: \(last_line)")
 	}
+}
+
+// MP3 and M4A keep "3/8" in one field, but Vorbis players expect the total in its own tag, and they disagree on its name
+private func vorbisTags(_ key: String, _ value: String) -> [(String, String)] {
+	guard key == "track" else {
+		return [(key, value)]
+	}
+	let numbers = value.split(separator: "/", maxSplits: 1).map(String.init)
+	let total = numbers.count == 2 ? numbers[1] : ""
+	return [("track", numbers.first ?? ""), ("TRACKTOTAL", total), ("TOTALTRACKS", total)]
 }
 
 // ffmpeg cannot write a cover art stream to Ogg, only the tag that holds the picture; a file avoids the argument size limit
@@ -200,6 +211,10 @@ func readAudioInfo(_ file: URL) async throws -> AudioInfo {
 	var tags: [String: String] = [:]
 	for (key, value) in (audio?.tags ?? [:]).merging(probe.format.tags ?? [:], uniquingKeysWith: { $1 }) {
 		tags[key.lowercased()] = value
+	}
+	let totals = ["tracktotal", "totaltracks"].compactMap { tags.removeValue(forKey: $0) }
+	if let track = tags["track"], !track.contains("/"), let total = totals.first {
+		tags["track"] = "\(track)/\(total)"
 	}
 	let chapters = (probe.chapters ?? []).map { chapter in
 		Chapter(start_time: Double(chapter.start_time) ?? 0, end_time: Double(chapter.end_time) ?? 0, title: chapter.tags?["title"])
