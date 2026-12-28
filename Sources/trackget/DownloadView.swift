@@ -6,6 +6,7 @@ struct DownloadView: View {
 	let edit: (URL) -> Void
 	@State private var show_more = false
 	@State private var show_log = false
+	@State private var show_update_prompt = false
 	@AppStorage("output_folder") private var output_folder = defaultFolder().path
 	@AppStorage("audio_format") private var audio_format = AudioFormat.mp3
 	@AppStorage("remove_non_music") private var remove_non_music = true
@@ -76,6 +77,32 @@ struct DownloadView: View {
 
 			footer
 		}
+		.alert("Update before you download?", isPresented: $show_update_prompt) {
+			if model.update_available {
+				Button("Update yt-dlp and Download") { Task { await updateAndDownload() } }
+			}
+			if model.app_update != nil {
+				Button("Update TrackGet") { Task { await model.installAppUpdate() } }
+			}
+			Button("Download Without Updating") {
+				model.update_declined = true
+				Task { await download() }
+			}
+			Button("Cancel", role: .cancel) {}
+		} message: {
+			Text(update_message)
+		}
+	}
+
+	private var update_message: String {
+		var lines: [String] = []
+		if model.update_available, let version = model.latest_version {
+			lines.append("yt-dlp \(version) is available. An old version can make downloads fail.")
+		}
+		if let app_update = model.app_update {
+			lines.append("TrackGet \(app_update.version) is available. TrackGet restarts after the update, so you must enter the song again.")
+		}
+		return lines.joined(separator: "\n\n")
 	}
 
 	private var partsSection: some View {
@@ -151,12 +178,27 @@ struct DownloadView: View {
 				NoGenreWarning()
 			}
 			Button("Download") {
-				Task { await model.download(to: URL(fileURLWithPath: output_folder), format: audio_format, remove_non_music: remove_non_music) }
+				if model.should_offer_update {
+					show_update_prompt = true
+				} else {
+					Task { await download() }
+				}
 			}
 			.keyboardShortcut(.defaultAction)
 			.disabled(!model.can_download)
 		}
 		.padding()
+	}
+
+	private func download() async {
+		await model.download(to: URL(fileURLWithPath: output_folder), format: audio_format, remove_non_music: remove_non_music)
+	}
+
+	private func updateAndDownload() async {
+		await model.updateYtDlp()
+		if !model.update_available && model.can_download {
+			await download()
+		}
 	}
 
 	private func pasteURL() {

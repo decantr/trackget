@@ -54,6 +54,7 @@ final class Model {
 	var installed_version = ""
 	var latest_version: String?
 	var app_update: AppRelease?
+	var update_declined = false
 	let genres: GenreList
 
 	init(genres: GenreList) {
@@ -66,6 +67,8 @@ final class Model {
 		}
 		return installed_version.compare(latest_version, options: .numeric) == .orderedAscending
 	}
+
+	var should_offer_update: Bool { !update_declined && (update_available || app_update != nil) }
 
 	var can_download: Bool {
 		guard !busy, !trimmed(url).isEmpty, !trimmed(title).isEmpty, !trimmed(artist).isEmpty else {
