@@ -54,6 +54,15 @@ struct LibraryView: View {
 					}
 					.width(min: 140, ideal: 220)
 				}
+				// A column header can only hold text
+				.overlay(alignment: .topLeading) {
+					Toggle("Select all songs", sources: library.songs.map(isSelected), isOn: \.self)
+						.toggleStyle(.checkbox)
+						.labelsHidden()
+						.help("Select all songs")
+						.frame(height: 28)
+						.padding(.leading, 16)
+				}
 				.disabled(library.busy)
 				HStack {
 					GenreField(genre: $library.genre, genres: library.genres)
