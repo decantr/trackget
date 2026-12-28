@@ -50,24 +50,6 @@ struct DownloadView: View {
 				}
 
 				Section {
-					HStack {
-						LabeledContent("Folder") {
-							Text(output_folder)
-								.lineLimit(1)
-								.truncationMode(.head)
-						}
-						Button("Choose…", action: chooseFolder)
-					}
-					Picker("Format", selection: $audio_format) {
-						ForEach(AudioFormat.allCases) { format in
-							Text(format.label).tag(format)
-						}
-					}
-					Toggle("Remove non-music parts", isOn: $remove_non_music)
-						.help("Cuts intros, skits and outros that SponsorBlock users have marked in music videos")
-				}
-
-				Section {
 					ClickableDisclosure(title: "Log", is_expanded: $show_log) {
 						ScrollView {
 							Text(model.log)
@@ -193,6 +175,7 @@ struct DownloadView: View {
 			}
 			.keyboardShortcut(.defaultAction)
 			.disabled(!model.can_download)
+			.help("Saves \(audio_format.rawValue.uppercased()) to \(output_folder)")
 		}
 		.padding()
 	}
@@ -216,10 +199,6 @@ struct DownloadView: View {
 		if isWebAddress(model.url) {
 			Task { await model.lookUp() }
 		}
-	}
-
-	private func chooseFolder() {
-		output_folder = pickFolder(startingAt: output_folder) ?? output_folder
 	}
 }
 

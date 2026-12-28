@@ -38,27 +38,35 @@ struct ContentView: View {
 		}
 		.frame(minWidth: 560, minHeight: 560)
 		.toolbar {
-			Button {
-				Task { await model.updateYtDlp() }
-			} label: {
-				Label(
-					model.update_available ? "Update yt-dlp to \(model.latest_version ?? "")" : "Update yt-dlp",
-					systemImage: model.update_available ? "arrow.down.circle.fill" : "arrow.triangle.2.circlepath"
-				)
-				.labelStyle(.titleAndIcon)
-			}
-			.help(model.installed_version.isEmpty ? "Update yt-dlp" : "Installed: yt-dlp \(model.installed_version)")
-			.disabled(model.busy)
-
-			if let app_update = model.app_update {
+			ToolbarItemGroup {
 				Button {
-					Task { await model.installAppUpdate() }
+					Task { await model.updateYtDlp() }
 				} label: {
-					Label("Update TrackGet to \(app_update.version)", systemImage: "sparkles")
-						.labelStyle(.titleAndIcon)
+					Label(
+						model.update_available ? "Update yt-dlp to \(model.latest_version ?? "")" : "Update yt-dlp",
+						systemImage: model.update_available ? "arrow.down.circle.fill" : "arrow.triangle.2.circlepath"
+					)
+					.labelStyle(.titleAndIcon)
 				}
-				.help("Installed: TrackGet \(Updater.current_version). TrackGet restarts after the update.")
+				.help(model.installed_version.isEmpty ? "Update yt-dlp" : "Installed: yt-dlp \(model.installed_version)")
 				.disabled(model.busy)
+
+				if let app_update = model.app_update {
+					Button {
+						Task { await model.installAppUpdate() }
+					} label: {
+						Label("Update TrackGet to \(app_update.version)", systemImage: "sparkles")
+							.labelStyle(.titleAndIcon)
+					}
+					.help("Installed: TrackGet \(Updater.current_version). TrackGet restarts after the update.")
+					.disabled(model.busy)
+				}
+			}
+			ToolbarSpacer(.fixed)
+			// Last, so it stays at the window edge when an update button appears
+			ToolbarItem {
+				SettingsLink()
+					.help("Folder, format and non-music parts")
 			}
 		}
 		.task {
