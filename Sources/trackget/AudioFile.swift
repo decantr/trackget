@@ -143,7 +143,7 @@ func setGenre(_ genre: String, of file: URL) async throws {
 	_ = try file_manager.replaceItemAt(file, withItemAt: copy)
 }
 
-private let technical_tags: Set = ["encoder", "major_brand", "minor_version", "compatible_brands", "handler_name", "vendor_id", "language", "creation_time", "genre"]
+private let technical_tags: Set = ["encoder", "major_brand", "minor_version", "compatible_brands", "handler_name", "vendor_id", "language", "creation_time", "duration", "genre"]
 private let trackget_tags: Set = ["title", "artist", "artists", "album", "album_artist", "date", "track"]
 
 // ffmpeg renames or drops some other tags without a sign, and joins repeated ones with a bare semicolon

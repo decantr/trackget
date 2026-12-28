@@ -50,7 +50,7 @@ struct GenreListTests {
 
 struct TagCheckTests {
 	@Test func findsTagsAtRisk() {
-		#expect(tagsAtRisk(["title": "A", "artists": "B; C", "encoder": "x", "genre": "Pop"]).isEmpty)
+		#expect(tagsAtRisk(["title": "A", "artists": "B; C", "encoder": "x", "duration": "00:00:05.0", "genre": "Pop"]).isEmpty)
 		#expect(tagsAtRisk(["title": "A", "artist": "B;C", "comment": "D"]) == ["artist", "comment"])
 	}
 
