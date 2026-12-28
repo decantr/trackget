@@ -6,7 +6,12 @@ struct AppleSong: Decodable {
 	let primaryGenreName: String?
 }
 
-func appleGenre(title: String, artist: String) async throws -> String? {
+struct AppleMatch: Equatable {
+	let artist: String
+	let genre: String?
+}
+
+func appleMatch(title: String, artist: String) async throws -> AppleMatch? {
 	struct Response: Decodable {
 		let results: [AppleSong]
 	}
@@ -21,27 +26,31 @@ func appleGenre(title: String, artist: String) async throws -> String? {
 		URLQueryItem(name: "limit", value: "25"),
 	]
 	let response: Response = try await fetchJSON(address.url!.absoluteString)
-	return pickGenre(from: response.results, title: title, artist: artist)
+	return pickMatch(from: response.results, title: title, artist: artist)
 }
 
 // The same song can be on many albums with different genres, so the most common one wins
-func pickGenre(from songs: [AppleSong], title: String, artist: String) -> String? {
-	let versions = songs.filter { isSameArtist($0.artistName, artist) && isRemix($0.trackName) == isRemix(title) }
+func pickMatch(from songs: [AppleSong], title: String, artist: String) -> AppleMatch? {
+	let versions = songs.filter { spelling(of: artist, in: $0.artistName) != nil && isRemix($0.trackName) == isRemix(title) }
 	let same_song = versions.filter { matchKey(withoutVersionNotes($0.trackName)) == matchKey(withoutVersionNotes(title)) }
 	let medleys = versions.filter { !songKeys($0.trackName).isDisjoint(with: songKeys(title)) }
-	let names = (same_song.isEmpty ? medleys : same_song).compactMap(\.primaryGenreName).filter { !$0.isEmpty && $0 != "Music" }
+	let matches = same_song.isEmpty ? medleys : same_song
+	guard let first = matches.first, let apple_artist = spelling(of: artist, in: first.artistName) else {
+		return nil
+	}
+	let names = matches.compactMap(\.primaryGenreName).filter { !$0.isEmpty && $0 != "Music" }
 	var counts: [String: Int] = [:]
 	for name in names {
 		counts[name, default: 0] += 1
 	}
 	let highest = counts.values.max()
 	// ID3v2.3 separates values with a slash, so "Hip-Hop/Rap" could read as two genres
-	return names.first { counts[$0] == highest }?.replacingOccurrences(of: "/", with: " & ")
+	let genre = names.first { counts[$0] == highest }?.replacingOccurrences(of: "/", with: " & ")
+	return AppleMatch(artist: apple_artist, genre: genre)
 }
 
-private func isSameArtist(_ found: String, _ wanted: String) -> Bool {
-	let wanted_key = matchKey(wanted)
-	return matchKey(found) == wanted_key || splitArtists(found).contains { matchKey($0) == wanted_key }
+private func spelling(of artist: String, in found: String) -> String? {
+	([found] + splitArtists(found)).first { matchKey($0) == matchKey(artist) }
 }
 
 // A remix is often in another genre than the song

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import trackget
 
-struct PickGenreTests {
+struct PickMatchTests {
 	private func song(_ artist: String, _ track: String, _ genre: String) -> AppleSong {
 		AppleSong(artistName: artist, trackName: track, primaryGenreName: genre)
 	}
@@ -13,8 +13,8 @@ struct PickGenreTests {
 			song("Boston", "Peace of Mind", "Pop"),
 			song("Boston", "Foreplay / Long Time", "Rock"),
 		]
-		#expect(pickGenre(from: songs, title: "Foreplay / Long Time", artist: "Boston") == "Rock")
-		#expect(pickGenre(from: songs, title: "Foreplay / Long Time", artist: "Kansas") == nil)
+		#expect(pickMatch(from: songs, title: "Foreplay / Long Time", artist: "Boston")?.genre == "Rock")
+		#expect(pickMatch(from: songs, title: "Foreplay / Long Time", artist: "Kansas")?.genre == nil)
 	}
 
 	@Test func ignoresRemixes() {
@@ -23,12 +23,12 @@ struct PickGenreTests {
 			song("M83", "Midnight City (Remix)", "Dance"),
 			song("M83", "Midnight City", "Rock"),
 		]
-		#expect(pickGenre(from: songs, title: "Midnight City", artist: "M83") == "Rock")
+		#expect(pickMatch(from: songs, title: "Midnight City", artist: "M83")?.genre == "Rock")
 	}
 
 	@Test func mostCommonGenreWins() {
 		let songs = [song("Forss", "Flickermood", "Soundtrack"), song("Forss", "Flickermood", "Electronic"), song("Forss", "Flickermood", "Electronic")]
-		#expect(pickGenre(from: songs, title: "Flickermood", artist: "Forss") == "Electronic")
+		#expect(pickMatch(from: songs, title: "Flickermood", artist: "Forss")?.genre == "Electronic")
 	}
 
 	@Test(arguments: [
@@ -41,11 +41,17 @@ struct PickGenreTests {
 		("September", "Earth, Wind and Fire", "Earth, Wind & Fire", "September"),
 	])
 	func matchesOtherSpellings(title: String, artist: String, found_artist: String, found_title: String) {
-		#expect(pickGenre(from: [song(found_artist, found_title, "Pop")], title: title, artist: artist) == "Pop")
+		#expect(pickMatch(from: [song(found_artist, found_title, "Pop")], title: title, artist: artist)?.genre == "Pop")
+	}
+
+	@Test func usesAppleSpellingOfArtist() {
+		#expect(pickMatch(from: [song("Boston", "More Than a Feeling", "Rock")], title: "more than a feeling", artist: "BOSTON")?.artist == "Boston")
+		let guests = [song("Daft Punk, Pharrell Williams & Nile Rodgers", "Get Lucky", "Pop")]
+		#expect(pickMatch(from: guests, title: "Get Lucky", artist: "daft punk")?.artist == "Daft Punk")
 	}
 
 	@Test func removesSlash() {
-		#expect(pickGenre(from: [song("Nas", "N.Y. State of Mind", "Hip-Hop/Rap")], title: "NY State of Mind", artist: "Nas") == "Hip-Hop & Rap")
+		#expect(pickMatch(from: [song("Nas", "N.Y. State of Mind", "Hip-Hop/Rap")], title: "NY State of Mind", artist: "Nas")?.genre == "Hip-Hop & Rap")
 	}
 }
 

@@ -257,14 +257,14 @@ final class Model {
 				throw ShellError(message: "Look up failed, see log")
 			}
 
-			let guess = lookupGuess(fields)
+			let track = await self.findTrack(fields)
+			let guess = track.guess
 			self.title = guess.title
 			self.artist = guess.artist
 			self.artists = guess.artists.joined(separator: "; ")
 			self.album = fields["album"] ?? ""
 			self.year = fields["year"] ?? ""
-			let apple_genre = await self.findAppleGenre(title: guess.title, artist: guess.artist)
-			self.genre = self.genres.matched(apple_genre ?? fields["genre"] ?? "")
+			self.genre = self.genres.matched(track.genre ?? fields["genre"] ?? "")
 			let chapters = decodeChapters(fields["chapters"] ?? "")
 			self.chapter_count = chapters.count
 			self.parts = chapters.count < 2 ? [] : chapters.map { chapter in
@@ -277,13 +277,22 @@ final class Model {
 		}
 	}
 
-	// A failed genre search must not fail the look-up
-	private func findAppleGenre(title: String, artist: String) async -> String? {
+	// A failed search must not fail the look-up
+	private func findTrack(_ fields: [String: String]) async -> ResolvedTrack {
+		let video_title = fields["video_title"] ?? ""
+		let uploader = fields["uploader"] ?? ""
+		let metadata = metadataTrack(fields)
+		let guess = metadata ?? guessTrack(videoTitle: video_title, uploader: uploader)
 		do {
-			return try await appleGenre(title: title, artist: artist)
+			if metadata != nil {
+				return ResolvedTrack(guess: guess, genre: try await appleMatch(title: guess.title, artist: guess.artist)?.genre)
+			}
+			return try await resolveTrack(guess, find_match: appleMatch) {
+				try await modelGuess(videoTitle: video_title, uploader: uploader, featured: guess.featured)
+			}
 		} catch {
-			appendLog("!! Genre search failed: \(error.localizedDescription)")
-			return nil
+			appendLog("!! Song search failed: \(error.localizedDescription)")
+			return ResolvedTrack(guess: guess)
 		}
 	}
 
@@ -434,16 +443,13 @@ private func clean(_ value: String) -> String {
 	value == "NA" ? "" : trimmed(value)
 }
 
-private func lookupGuess(_ fields: [String: String]) -> TrackGuess {
+private func metadataTrack(_ fields: [String: String]) -> TrackGuess? {
 	let track = fields["track"] ?? ""
 	var artists = decodeArtists(fields["artists"] ?? "")
 	if artists.isEmpty, let artist = fields["artist"], !artist.isEmpty {
 		artists = [artist]
 	}
-	if !track.isEmpty && !artists.isEmpty {
-		return trackFromMetadata(track: track, artists: artists)
-	}
-	return guessTrack(videoTitle: fields["video_title"] ?? "", uploader: fields["uploader"] ?? "")
+	return track.isEmpty || artists.isEmpty ? nil : trackFromMetadata(track: track, artists: artists)
 }
 
 private func decodeArtists(_ json: String) -> [String] {

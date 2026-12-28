@@ -27,6 +27,10 @@ folder to reinstall them.
 
 ## Genres
 
+When a video has no music details, Look Up reads the artist and title from the
+video title. If Apple's catalogue does not know the result, it asks the Apple
+Intelligence model on the Mac.
+
 Set a genre so players such as hi-pi can group the songs. Look Up searches
 Apple's music catalogue for it, and uses the genre from the site if there is no
 match. The Library tab finds songs that have no genre, suggests one for each and

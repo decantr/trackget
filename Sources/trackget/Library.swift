@@ -29,7 +29,7 @@ final class Library {
 	init(
 		genres: GenreList,
 		request_gap: Duration = .seconds(3),
-		find_genre: @escaping (String, String) async throws -> String? = { try await appleGenre(title: $0, artist: $1) }
+		find_genre: @escaping (String, String) async throws -> String? = { try await appleMatch(title: $0, artist: $1)?.genre }
 	) {
 		self.genres = genres
 		self.request_gap = request_gap
