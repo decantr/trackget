@@ -5,14 +5,27 @@ struct LibrarySong: Identifiable {
 	let url: URL
 	let duration: Double
 	var tags: [String: String]
-	var new_tags: [String: String] = [:]
+	var found_genre = ""
+	var album_choices: [AppleAlbum] = []
+	var chosen_album: AppleAlbum?
 
 	var id: URL { url }
 	var file_name: String { url.deletingPathExtension().lastPathComponent }
 	var title: String { tags["title"] ?? file_name }
 	var artist: String { tags["artist"] ?? "" }
+	var new_tags: [String: String] { newTags(for: self, genre: found_genre, album: chosen_album) }
 	var new_genre: String { new_tags["genre"] ?? "" }
-	var new_album: String { new_tags["album"] ?? "" }
+	// Only what will be written, so a tag that stays is not shown
+	var album_summary: String {
+		[
+			new_tags["album"],
+			new_tags["album_artist"].map { "by \($0)" },
+			new_tags["date"],
+			new_tags["track"].map { "track \($0)" },
+			new_tags["disc"].map { "disc \($0)" },
+		].compactMap(\.self).joined(separator: ", ")
+	}
+	var needs_album_choice: Bool { isMissing("album") && chosen_album == nil && !album_choices.isEmpty }
 
 	// A missing disc number is normal, so it is filled in but does not list a song
 	var missing: [String] {
@@ -80,7 +93,7 @@ final class Library {
 	}
 
 	func findDetails() async {
-		let waiting = songs.filter(\.new_tags.isEmpty)
+		let waiting = songs.filter { $0.new_tags.isEmpty && $0.album_choices.isEmpty }
 		guard !busy, !waiting.isEmpty else {
 			return
 		}
@@ -99,7 +112,9 @@ final class Library {
 			limit.record(at: .now)
 			do {
 				if let match = try await find_match(song.title, song.artist), let index = songs.firstIndex(where: { $0.id == song.id }) {
-					songs[index].new_tags = newTags(for: song, genre: genres.matched(match.genre ?? ""), album: await findAlbum(for: song, in: match.albums))
+					songs[index].found_genre = genres.matched(match.genre ?? "")
+					songs[index].album_choices = song.isMissing("album") ? match.albums : editions(of: song.tags["album"] ?? "", in: match.albums)
+					songs[index].chosen_album = await findAlbum(for: song, in: match.albums)
 				}
 			} catch {
 				failure = error.localizedDescription
@@ -107,7 +122,10 @@ final class Library {
 			}
 		}
 		selection = Set(songs.filter { !$0.new_tags.isEmpty }.map(\.id))
-		status = "Found details for \(selection.count) of \(songs.count) songs" + (failure.map { ". Stopped: \($0)" } ?? "")
+		let undecided = songs.count(where: \.needs_album_choice)
+		status = "Found details for \(selection.count) of \(songs.count) songs"
+			+ (undecided > 0 ? ", choose an album for \(undecided)" : "")
+			+ (failure.map { ". Stopped: \($0)" } ?? "")
 		progress = nil
 		searching = false
 		busy = false
@@ -134,6 +152,18 @@ final class Library {
 		}
 		// The song can still get its genre when the model fails
 		return try? await originalAlbum(from: albums, videoTitle: song.file_name, title: song.title, artist: song.artist)
+	}
+
+	func useAlbum(_ album: AppleAlbum?, for song: LibrarySong) {
+		guard let index = songs.firstIndex(where: { $0.id == song.id }) else {
+			return
+		}
+		songs[index].chosen_album = album
+		if songs[index].new_tags.isEmpty {
+			selection.remove(song.id)
+		} else {
+			selection.insert(song.id)
+		}
 	}
 
 	func stopSearching() {
@@ -235,7 +265,6 @@ final class Library {
 			return
 		}
 		songs[index].tags.merge(tags) { $1 }
-		songs[index].new_tags = songs[index].new_tags.filter { tags[$0.key] == nil }
 		if songs[index].missing.isEmpty {
 			songs.remove(at: index)
 		}

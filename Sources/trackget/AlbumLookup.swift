@@ -116,8 +116,12 @@ func matchingAlbum(named name: String, title: String, in albums: [AppleAlbum]) -
 		?? plainEdition(of: name, in: words_from_title)
 }
 
+func editions(of name: String, in albums: [AppleAlbum]) -> [AppleAlbum] {
+	albums.filter { isSameAlbum($0.name, name) }
+}
+
 private func plainEdition(of name: String, in albums: [AppleAlbum]) -> AppleAlbum? {
-	albums.filter { isSameAlbum($0.name, name) }.min { $0.name.count < $1.name.count }
+	editions(of: name, in: albums).min { $0.name.count < $1.name.count }
 }
 
 @Generable

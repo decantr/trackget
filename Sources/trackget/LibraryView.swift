@@ -27,12 +27,22 @@ struct LibraryView: View {
 					.frame(maxWidth: .infinity, maxHeight: .infinity)
 			} else {
 				Table(library.songs, selection: $library.selection) {
-					TableColumn("Title", value: \.title)
+					TableColumn("Title") { song in
+						Text(song.title).help(song.url.lastPathComponent)
+					}
+					.width(min: 100, ideal: 170)
 					TableColumn("Artist", value: \.artist)
-					TableColumn("File", value: \.url.lastPathComponent)
-					TableColumn("Missing", value: \.missing_text)
+						.width(min: 80, ideal: 110)
+					TableColumn("Missing") { song in
+						Text(song.missing_text).help(song.missing_text)
+					}
+					.width(min: 80, ideal: 110)
 					TableColumn("New genre", value: \.new_genre)
-					TableColumn("New album", value: \.new_album)
+						.width(min: 70, ideal: 80)
+					TableColumn("New album details") { song in
+						LibraryAlbumPicker(song: song) { library.useAlbum($0, for: song) }
+					}
+					.width(min: 140, ideal: 220)
 				}
 				.disabled(library.busy)
 				HStack {
@@ -80,5 +90,33 @@ struct LibraryView: View {
 
 	private func chooseFolder() {
 		library_folder = pickFolder(startingAt: folder) ?? library_folder
+	}
+}
+
+private struct LibraryAlbumPicker: View {
+	let song: LibrarySong
+	let choose: (AppleAlbum?) -> Void
+	@State private var show_choices = false
+
+	var body: some View {
+		if !song.album_choices.isEmpty {
+			Button { show_choices = true } label: {
+				HStack {
+					Text(song.album_summary.isEmpty ? "Choose from \(song.album_choices.count)…" : song.album_summary)
+						.foregroundStyle(song.needs_album_choice ? .orange : .primary)
+					Image(systemName: "chevron.up.chevron.down")
+						.foregroundStyle(.secondary)
+				}
+				.contentShape(Rectangle())
+			}
+			.buttonStyle(.plain)
+			.help(song.album_summary)
+			.popover(isPresented: $show_choices, arrowEdge: .trailing) {
+				AlbumChoices(albums: song.album_choices, chosen: song.chosen_album) { album in
+					choose(album)
+					show_choices = false
+				}
+			}
+		}
 	}
 }

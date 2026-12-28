@@ -45,8 +45,8 @@ Click the album under Genre to choose another one.
 
 The Library tab finds songs that miss a genre, album, album artist, year or
 track number, and searches Apple's catalogue for them. It shows what it found
-and writes it only when you apply it. It never replaces a tag that a song
-already has. Apple allows about 20 searches a minute, so a large folder takes a
+and writes it only when you apply it. Click the album details to choose another
+album. It never replaces a tag that a song already has. Apple allows about 20 searches a minute, so a large folder takes a
 while.
 
 ## Development

@@ -19,14 +19,25 @@ struct AlbumPicker: View {
 				.contentShape(Rectangle())
 			}
 			.buttonStyle(.plain)
-			.popover(isPresented: $show_choices, arrowEdge: .trailing) { choices }
+			.popover(isPresented: $show_choices, arrowEdge: .trailing) {
+				AlbumChoices(albums: model.album_choices, chosen: model.apple_album) { album in
+					model.useAlbum(album)
+					show_choices = false
+				}
+			}
 		}
 	}
+}
 
-	private var choices: some View {
+struct AlbumChoices: View {
+	let albums: [AppleAlbum]
+	let chosen: AppleAlbum?
+	let choose: (AppleAlbum?) -> Void
+
+	var body: some View {
 		ScrollView {
 			VStack(alignment: .leading, spacing: 8) {
-				ForEach(model.album_choices) { album in
+				ForEach(albums) { album in
 					Button { choose(album) } label: { row(album) }
 				}
 				Divider()
@@ -49,16 +60,11 @@ struct AlbumPicker: View {
 					.foregroundStyle(.secondary)
 			}
 			Spacer()
-			if model.apple_album == album {
+			if chosen == album {
 				Image(systemName: "checkmark")
 			}
 		}
 		.contentShape(Rectangle())
-	}
-
-	private func choose(_ album: AppleAlbum?) {
-		model.useAlbum(album)
-		show_choices = false
 	}
 }
 

@@ -148,8 +148,38 @@ struct LibrarySearchTests {
 			song(["title": "Dreams", "artist": "Fleetwood Mac", "album": "Tusk"], file: "other album"),
 		]
 		await library.findDetails()
-		#expect(library.songs.map(\.new_album) == ["Rumours", "", "", "", ""])
+		#expect(library.songs.map { $0.new_tags["album"] } == ["Rumours", nil, nil, nil, nil])
 		#expect(library.songs.map { $0.new_tags["track"] } == ["2/11", nil, nil, "1", nil])
+	}
+
+	@Test func offersAlbumsToChoose() async {
+		let live = AppleAlbum(name: "Rumours (Live)", artist: "Fleetwood Mac", release_date: "1980", track_number: "1", disc_count: 1)
+		let tusk = AppleAlbum(name: "Tusk", artist: "Fleetwood Mac", release_date: "1979", track_number: "3", disc_count: 1)
+		var searches = 0
+		let library = library { _, _ in
+			searches += 1
+			return AppleMatch(artist: "Fleetwood Mac", genre: nil, albums: [rumours, live, tusk])
+		}
+		library.songs = [
+			song(["title": "Dreams (Live)", "artist": "Fleetwood Mac"], file: "one"),
+			song(["title": "Dreams", "artist": "Fleetwood Mac", "album": "Rumours (Remastered)", "track": "2/11"], file: "two"),
+		]
+		await library.findDetails()
+		#expect(library.songs.map { $0.album_choices.map(\.name) } == [["Rumours", "Rumours (Live)", "Tusk"], ["Rumours", "Rumours (Live)"]])
+		#expect(library.songs.map(\.needs_album_choice) == [true, false])
+		#expect(library.songs[1].album_summary == "by Fleetwood Mac, 1977, disc 1/1")
+		#expect(library.selection == [library.songs[1].id])
+		#expect(library.status.contains("choose an album for 1"))
+
+		library.useAlbum(tusk, for: library.songs[0])
+		#expect(library.songs[0].album_summary == "Tusk, by Fleetwood Mac, 1979, track 3")
+		#expect(library.selection.count == 2)
+		library.useAlbum(nil, for: library.songs[0])
+		#expect(library.songs[0].new_tags.isEmpty)
+		#expect(library.selection == [library.songs[1].id])
+
+		await library.findDetails()
+		#expect(searches == 2)
 	}
 
 	@Test func setsGenreOnlyWhereItIsMissing() {
