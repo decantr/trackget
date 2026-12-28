@@ -216,6 +216,10 @@ final class Model {
 
 	// Background checks must not overwrite the status of a running look-up or download
 	func checkYtDlpVersion() async {
+		// The status already says why the install failed
+		guard Tools.missing.isEmpty else {
+			return
+		}
 		let text = await readYtDlpVersions()
 		if !busy {
 			status = text
@@ -225,8 +229,11 @@ final class Model {
 	private func readYtDlpVersions() async -> String {
 		var version = ""
 		do {
-			_ = try await runProcess(Tools.path("yt-dlp"), ["--version"]) { line in
+			let status = try await runProcess(Tools.path("yt-dlp"), ["--version"]) { line in
 				version = trimmed(line)
+			}
+			if status != 0 || version.isEmpty {
+				throw ShellError(message: "exit code \(status) \(version)")
 			}
 		} catch {
 			appendLog("!! yt-dlp did not start: \(error.localizedDescription)")

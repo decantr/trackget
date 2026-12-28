@@ -75,7 +75,8 @@ struct PickMatchTests {
 		var long_time = song("Boston", "Long Time", "Rock")
 		long_time.collectionName = "Boston"
 		long_time.releaseDate = "1976-08-25"
-		#expect(pickMatch(from: [long_time], title: "Long Time", artist: "Boston")?.albums.map(\.name) == ["Boston"])
+		let first = Array(repeating: song("Boston", "Long Time", "Rock"), count: 50)
+		#expect(pickMatch(from: first + [long_time], title: "Long Time", artist: "Boston")?.albums.map(\.name) == ["Boston"])
 	}
 
 	@Test func removesSlash() {

@@ -124,6 +124,10 @@ struct AlbumCoverTests {
 		model.useAlbum(album("Rumours"), named: "Rumours (2004 Remaster)")
 		#expect(model.album == "Rumours (2004 Remaster)")
 		#expect(model.cover_url == album("Rumours").cover_url)
+
+		model.useAlbum(nil, named: "Tusk")
+		#expect(model.album == "Tusk")
+		#expect(model.cover_url == nil)
 	}
 
 	@Test func forgetsAlbumsForNewURL() {
