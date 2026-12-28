@@ -46,6 +46,7 @@ final class Model {
 	var split_parts = false
 	var chapter_count = 0
 	var apple_album: AppleAlbum?
+	var album_choices: [AppleAlbum] = []
 
 	var busy = false
 	var progress: Double?
@@ -127,6 +128,14 @@ final class Model {
 		parts.removeAll { $0.id == id }
 	}
 
+	func useAlbum(_ choice: AppleAlbum?) {
+		apple_album = choice
+		album = choice?.name ?? ""
+		album_artist = choice?.artist ?? ""
+		track_number = choice?.track_number ?? ""
+		year = choice?.year ?? year
+	}
+
 	private func clearTrack() {
 		title = ""
 		artist = ""
@@ -140,6 +149,7 @@ final class Model {
 		split_parts = false
 		chapter_count = 0
 		apple_album = nil
+		album_choices = []
 		saved_file = nil
 		status = ""
 	}
@@ -279,11 +289,13 @@ final class Model {
 			let found = site_album.isEmpty
 				? await self.findAlbum(track, video_title: fields["video_title"] ?? "")
 				: matchingAlbum(named: site_album, in: track.albums)
-			self.apple_album = found
-			self.album = site_album.isEmpty ? found?.name ?? "" : site_album
-			self.album_artist = found?.artist ?? ""
-			self.track_number = found?.track_number ?? ""
-			self.year = (site_album.isEmpty ? found?.year : nil) ?? fields["year"] ?? ""
+			self.album_choices = track.albums
+			self.year = fields["year"] ?? ""
+			self.useAlbum(found)
+			if !site_album.isEmpty {
+				self.album = site_album
+				self.year = fields["year"] ?? ""
+			}
 			self.genre = self.genres.matched(track.genre ?? fields["genre"] ?? "")
 			let chapters = decodeChapters(fields["chapters"] ?? "")
 			self.chapter_count = chapters.count
@@ -322,9 +334,10 @@ final class Model {
 		guard isOriginalVersion(videoTitle: video_title, title: guess.title, artist: guess.artist) else {
 			return nil
 		}
+		let albums = track.albums.filter(\.is_same_recording)
 		do {
-			return try await chooseAlbum(from: track.albums, artist: guess.artist) {
-				try await modelAlbum(from: track.albums, title: guess.title, artist: guess.artist)
+			return try await chooseAlbum(from: albums, artist: guess.artist) {
+				try await modelAlbum(from: albums, title: guess.title, artist: guess.artist)
 			}
 		} catch {
 			appendLog("!! Album search failed: \(error.localizedDescription)")

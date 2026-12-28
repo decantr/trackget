@@ -20,14 +20,23 @@ struct AlbumChoicesTests {
 		#expect(albums.first?.year == "1977")
 	}
 
-	@Test(arguments: ["Dreams (Live)", "Dreams (Remix)", "Dreams (Take 2)", "Dreams of You"])
-	func ignoresOtherRecordings(track: String) {
+	@Test(arguments: ["Dreams (Remix)", "Dreams of You"])
+	func ignoresRemixesAndOtherSongs(track: String) {
 		#expect(albumChoices(from: [song("Fleetwood Mac", track)], title: "Dreams", artist: "Fleetwood Mac").isEmpty)
 		#expect(albumChoices(from: [song("Fleetwood Mac", "Dreams")], title: track, artist: "Fleetwood Mac").isEmpty)
 	}
 
-	@Test func ignoresLiveRecordingWithTheSameTitle() {
-		#expect(albumChoices(from: [song("Fleetwood Mac", "Dreams (Live)")], title: "Dreams (Live)", artist: "Fleetwood Mac").isEmpty)
+	@Test(arguments: [("Dreams", "Dreams (Live)"), ("Dreams", "Dreams (Take 2)"), ("Dreams (Live)", "Dreams"), ("Dreams (Live)", "Dreams (Live)")])
+	func marksOtherRecordings(title: String, track: String) {
+		let albums = albumChoices(from: [song("Fleetwood Mac", track)], title: title, artist: "Fleetwood Mac")
+		#expect(albums.map(\.is_same_recording) == [false])
+	}
+
+	@Test func listsEachAlbumOnceWithTheSameRecordingFirst() {
+		let songs = [song("A", "Dreams (Live)", album: "Live"), song("A", "Dreams (Live)"), song("A", "Dreams"), song("A", "Dreams")]
+		let albums = albumChoices(from: songs, title: "Dreams", artist: "A")
+		#expect(albums.map(\.name) == ["Rumours", "Live"])
+		#expect(albums.map(\.is_same_recording) == [true, false])
 	}
 
 	@Test(arguments: [
@@ -37,7 +46,7 @@ struct AlbumChoicesTests {
 		("Live and Let Die", "Live and Let Die"),
 	])
 	func acceptsSameRecording(title: String, track: String) {
-		#expect(albumChoices(from: [song("A", track)], title: title, artist: "A").count == 1)
+		#expect(albumChoices(from: [song("A", track)], title: title, artist: "A").map(\.is_same_recording) == [true])
 	}
 
 	@Test func takesOnlySongsByTheMainArtist() {
@@ -98,10 +107,19 @@ struct AlbumCoverTests {
 
 	@Test func dropsCoverWhenTheAlbumChanges() {
 		let model = Model(genres: GenreList(defaults: nil))
-		model.apple_album = album("Rumours")
-		model.album = "Rumours"
-		#expect(model.cover_url == model.apple_album?.cover_url)
+		model.useAlbum(album("Rumours"))
+		#expect(model.cover_url == album("Rumours").cover_url)
 		model.album = "Tusk"
+		#expect(model.cover_url == nil)
+	}
+
+	@Test func fillsAndClearsAlbumDetails() {
+		let model = Model(genres: GenreList(defaults: nil))
+		model.year = "2016"
+		model.useAlbum(album("Rumours"))
+		#expect([model.album, model.album_artist, model.track_number, model.year] == ["Rumours", "A", "1/9", "1977"])
+		model.useAlbum(nil)
+		#expect([model.album, model.album_artist, model.track_number, model.year] == ["", "", "", "1977"])
 		#expect(model.cover_url == nil)
 	}
 }

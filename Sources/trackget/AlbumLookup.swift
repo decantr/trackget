@@ -1,27 +1,35 @@
 import Foundation
 import FoundationModels
 
-struct AppleAlbum: Equatable {
+struct AppleAlbum: Equatable, Identifiable {
 	let name: String
 	let artist: String
 	let release_date: String
 	let track_number: String
 	let disc_count: Int
 	var cover_url: URL?
+	var is_same_recording = true
+
+	var id: String { name }
+
+	var small_cover_url: URL? {
+		cover_url.flatMap { URL(string: $0.absoluteString.replacingOccurrences(of: "1200x1200", with: "200x200")) }
+	}
 
 	var year: String { String(release_date.prefix(4)) }
 }
 
+// Other recordings of the song are only for the user to choose, such as the album of a concert
 func albumChoices(from songs: [AppleSong], title: String, artist: String) -> [AppleAlbum] {
 	let wanted_title = matchKey(withoutCredits(title))
 	let wanted_artist = matchKey(artist)
-	return songs.compactMap { song in
+	let albums = songs.compactMap { song -> AppleAlbum? in
 		let main_artist = splitArtists(song.artistName).first ?? ""
 		guard
 			let name = song.collectionName, let date = song.releaseDate,
 			[song.artistName, main_artist].contains(where: { matchKey($0) == wanted_artist }),
-			matchKey(withoutCredits(song.trackName)) == wanted_title,
-			!hasVersionNote(song.trackName)
+			isRemix(song.trackName) == isRemix(title),
+			!songKeys(song.trackName).isDisjoint(with: songKeys(title))
 		else {
 			return nil
 		}
@@ -31,9 +39,16 @@ func albumChoices(from songs: [AppleSong], title: String, artist: String) -> [Ap
 			release_date: String(date.prefix(10)),
 			track_number: [song.trackNumber, song.trackCount].compactMap { $0.map(String.init) }.joined(separator: "/"),
 			disc_count: song.discCount ?? 1,
-			cover_url: song.artworkUrl100.flatMap { URL(string: $0.replacingOccurrences(of: "100x100", with: "1200x1200")) }
+			cover_url: song.artworkUrl100.flatMap { URL(string: $0.replacingOccurrences(of: "100x100", with: "1200x1200")) },
+			is_same_recording: matchKey(withoutCredits(song.trackName)) == wanted_title && !hasVersionNote(song.trackName)
 		)
 	}
+	var names: Set<String> = []
+	return albums.sorted { sortKey($0) < sortKey($1) }.filter { names.insert($0.name).inserted }
+}
+
+private func sortKey(_ album: AppleAlbum) -> (Int, Int, String) {
+	(album.is_same_recording ? 0 : 1, album.disc_count > 1 ? 1 : 0, album.release_date)
 }
 
 // An empty album is easier to notice than a wrong one, so the rules and the model must agree
@@ -44,7 +59,7 @@ func chooseAlbum(
 	ask_model: () async throws -> AppleAlbum?
 ) async throws -> AppleAlbum? {
 	let originals = albums.filter { !isCollection($0, artist: artist) }
-	guard let earliest = originals.min(by: { ($0.disc_count > 1 ? 1 : 0, $0.release_date) < ($1.disc_count > 1 ? 1 : 0, $1.release_date) }) else {
+	guard let earliest = originals.min(by: { sortKey($0) < sortKey($1) }) else {
 		return nil
 	}
 	if !albums.allSatisfy({ isSameAlbum($0.name, earliest.name) }) {

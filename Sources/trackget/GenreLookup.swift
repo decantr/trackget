@@ -62,11 +62,11 @@ private func spelling(of artist: String, in found: String) -> String? {
 }
 
 // A remix is often in another genre than the song
-private func isRemix(_ title: String) -> Bool {
+func isRemix(_ title: String) -> Bool {
 	title.contains(/(?i)\b(re)?mix(es|ed)?\b/)
 }
 
-private func songKeys(_ title: String) -> Set<String> {
+func songKeys(_ title: String) -> Set<String> {
 	Set(splitTitle(withoutVersionNotes(title)).map(matchKey).filter { !$0.isEmpty })
 }
 
