@@ -206,19 +206,23 @@ final class Model {
 
 	// yt-dlp -U refuses to update the folder build, so updates re-download the release instead
 	func updateYtDlp() async {
-		var updated = false
 		await work("Updating yt-dlp") {
 			let version = try await Tools.latestYtDlpVersion()
 			self.status = "Downloading yt-dlp \(version)…"
 			try await Tools.install(Tools.ytDlpRelease(version))
-			updated = true
-		}
-		if updated {
-			await checkYtDlpVersion()
+			self.status = await self.readYtDlpVersions()
 		}
 	}
 
+	// Background checks must not overwrite the status of a running look-up or download
 	func checkYtDlpVersion() async {
+		let text = await readYtDlpVersions()
+		if !busy {
+			status = text
+		}
+	}
+
+	private func readYtDlpVersions() async -> String {
 		var version = ""
 		do {
 			_ = try await runProcess(Tools.path("yt-dlp"), ["--version"]) { line in
@@ -226,7 +230,7 @@ final class Model {
 			}
 		} catch {
 			appendLog("!! yt-dlp did not start: \(error.localizedDescription)")
-			return
+			return "yt-dlp did not start, see log"
 		}
 		installed_version = version
 
@@ -234,22 +238,12 @@ final class Model {
 			latest_version = try await Tools.latestYtDlpVersion()
 		} catch {
 			appendLog("!! Version check failed: \(error.localizedDescription)")
-			showIdleStatus("yt-dlp \(version) (could not check for updates)")
-			return
+			return "yt-dlp \(version) (could not check for updates)"
 		}
 
-		showIdleStatus(
-			update_available
-				? "yt-dlp \(latest_version ?? "") is available (installed \(version))"
-				: "yt-dlp \(version) is up to date"
-		)
-	}
-
-	// Background checks must not overwrite the status of a running look-up or download
-	private func showIdleStatus(_ text: String) {
-		if !busy {
-			status = text
-		}
+		return update_available
+			? "yt-dlp \(latest_version ?? "") is available (installed \(version))"
+			: "yt-dlp \(version) is up to date"
 	}
 
 	func lookUp() async {
@@ -347,6 +341,9 @@ final class Model {
 	}
 
 	func download(to folder: URL, format: AudioFormat, remove_non_music: Bool) async {
+		guard !busy else {
+			return
+		}
 		saved_file = nil
 		genre = genres.matched(genre)
 		await work("Downloading") {

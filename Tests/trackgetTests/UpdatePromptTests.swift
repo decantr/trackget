@@ -23,6 +23,16 @@ struct UpdatePromptTests {
 		#expect(!model.should_offer_update)
 	}
 
+	@Test func doesNotDownloadWhileBusy() async {
+		let model = model()
+		let song = URL(fileURLWithPath: "/song.mp3")
+		model.saved_file = song
+		model.busy = true
+		await model.download(to: URL(fileURLWithPath: "/none"), format: .mp3, remove_non_music: false)
+		#expect(model.saved_file == song)
+		#expect(model.log.isEmpty)
+	}
+
 	@Test func asksForAppUpdate() {
 		let model = model()
 		let address = URL(fileURLWithPath: "/TrackGet.zip")
