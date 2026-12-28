@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import trackget
 
-struct Mp3GenreTests {
+struct Mp3TagsTests {
 	private let audio: [UInt8] = [0xFF, 0xFB, 0x90, 0x00, 1, 2, 3]
 
 	private func frame(_ id: String, _ body: [UInt8]) -> [UInt8] {
@@ -25,40 +25,53 @@ struct Mp3GenreTests {
 	@Test(arguments: [3, 4] as [UInt8])
 	func changesOnlyTheGenre(version: UInt8) throws {
 		let source = file(version: version, frames: frame("TCON", [0] + "Pop".utf8) + kept, padding: 50)
-		let result = try mp3WithGenre(source, genre: "Rock")
+		let result = try mp3WithTags(source, tags: ["genre": "Rock"])
 		#expect(result == file(version: version, frames: kept + frame("TCON", [0] + "Rock".utf8), padding: 49))
+	}
+
+	@Test(arguments: [(3, "TYER"), (4, "TDRC")] as [(UInt8, String)])
+	func replacesAllGivenTags(version: UInt8, year_frame: String) throws {
+		func text(_ id: String, _ value: String) -> [UInt8] {
+			frame(id, [0] + value.utf8)
+		}
+		let old = text("TALB", "Old") + text("TPE2", "Old") + text("TYER", "1") + text("TDAT", "2508") + text("TIME", "1200") + text("TDRC", "1") + text("TRCK", "1") + text("TPOS", "1")
+		let tags = ["album": "New", "album_artist": "A", "date": "1976", "track": "2/8", "disc": "1/2"]
+		let result = try mp3WithTags(file(version: version, frames: old + kept, padding: 0), tags: tags)
+		let new = text("TALB", "New") + text("TPE2", "A") + text("TRCK", "2/8") + text("TPOS", "1/2") + text(year_frame, "1976")
+		let padding = old.count - new.count
+		#expect(result == file(version: version, frames: kept + new, padding: padding))
 	}
 
 	@Test func keepsLargeVersion3Frames() throws {
 		let cover = frame("APIC", [UInt8](repeating: 7, count: 200))
-		let result = try mp3WithGenre(file(version: 3, frames: cover + kept, padding: 50), genre: "Rock")
+		let result = try mp3WithTags(file(version: 3, frames: cover + kept, padding: 50), tags: ["genre": "Rock"])
 		#expect(result == file(version: 3, frames: cover + kept + frame("TCON", [0] + "Rock".utf8), padding: 35))
 	}
 
 	@Test func growsTagWithoutRoom() throws {
-		let result = try mp3WithGenre(file(version: 3, frames: kept, padding: 0), genre: "Rock")
+		let result = try mp3WithTags(file(version: 3, frames: kept, padding: 0), tags: ["genre": "Rock"])
 		#expect(result == file(version: 3, frames: kept + frame("TCON", [0] + "Rock".utf8), padding: 1024))
 	}
 
 	@Test func addsTagToBareFile() throws {
-		let result = try mp3WithGenre(Data(audio), genre: "Rock")
+		let result = try mp3WithTags(Data(audio), tags: ["genre": "Rock"])
 		#expect(result == file(version: 3, frames: frame("TCON", [0] + "Rock".utf8), padding: 1024))
 	}
 
 	// Some programs write plain sizes in ID3v2.4, so 256 reads as 128 and the next frame seems to start inside the cover
 	@Test func refusesPlainSizesInVersion4() {
 		let cover = Array("APIC".utf8) + [0, 0, 1, 0, 0, 0] + [UInt8](repeating: 0, count: 256)
-		#expect(throws: ShellError.self) { try mp3WithGenre(file(version: 4, frames: cover + kept, padding: 20), genre: "Rock") }
+		#expect(throws: ShellError.self) { try mp3WithTags(file(version: 4, frames: cover + kept, padding: 20), tags: ["genre": "Rock"]) }
 	}
 
 	@Test func refusesUnsupportedAndDamagedTags() {
-		#expect(throws: ShellError.self) { try mp3WithGenre(file(version: 2, frames: kept, padding: 0), genre: "Rock") }
-		#expect(throws: ShellError.self) { try mp3WithGenre(file(version: 3, flags: 0x80, frames: kept, padding: 0), genre: "Rock") }
-		#expect(throws: ShellError.self) { try mp3WithGenre(file(version: 3, frames: Array(kept.dropLast(3)), padding: 0), genre: "Rock") }
+		#expect(throws: ShellError.self) { try mp3WithTags(file(version: 2, frames: kept, padding: 0), tags: ["genre": "Rock"]) }
+		#expect(throws: ShellError.self) { try mp3WithTags(file(version: 3, flags: 0x80, frames: kept, padding: 0), tags: ["genre": "Rock"]) }
+		#expect(throws: ShellError.self) { try mp3WithTags(file(version: 3, frames: Array(kept.dropLast(3)), padding: 0), tags: ["genre": "Rock"]) }
 	}
 
 	@Test func refusesFileThatEndsInsideItsTag() {
 		let cut = file(version: 3, frames: [], padding: 50).prefix(30)
-		#expect(throws: ShellError.self) { try mp3WithGenre(cut, genre: "Rock") }
+		#expect(throws: ShellError.self) { try mp3WithTags(cut, tags: ["genre": "Rock"]) }
 	}
 }

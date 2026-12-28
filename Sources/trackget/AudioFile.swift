@@ -131,30 +131,28 @@ func oggCoverMetadata(_ picture: Data) -> String {
 }
 
 @MainActor
-func setGenre(_ genre: String, of file: URL) async throws {
+func setTags(_ tags: [String: String], of file: URL) async throws {
 	let file_manager = FileManager.default
+	let tags = tags.mapValues(trimmed)
 	let before = try await readAudioInfo(file)
 	let temp_dir = try file_manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: file, create: true)
 	defer { try? file_manager.removeItem(at: temp_dir) }
 	let copy = temp_dir.appendingPathComponent(file.lastPathComponent)
 	let ext = file.pathExtension.lowercased()
 	if ext == "mp3" {
-		try mp3WithGenre(Data(contentsOf: file), genre: genre).write(to: copy)
+		try mp3WithTags(Data(contentsOf: file), tags: tags).write(to: copy)
 	} else {
-		let at_risk = tagsAtRisk(before.tags)
+		let at_risk = tagsAtRisk(before.tags.filter { tags[$0.key] == nil })
 		guard at_risk.isEmpty else {
 			throw ShellError(message: "Not changed, because these tags could be damaged: \(at_risk.joined(separator: ", "))")
 		}
-		try await writeAudio(from: file, to: copy, tags: [("genre", genre)], log: { _ in })
+		try await writeAudio(from: file, to: copy, tags: tags.map { ($0.key, $0.value) }, log: { _ in })
 	}
 
 	let after = try await readAudioInfo(copy)
-	var lost = lostTags(before: before.tags, after: after.tags)
+	var lost = lostTags(before: before.tags.merging(tags) { $1 }, after: after.tags)
 	if after.cover_count < before.cover_count {
 		lost.append("cover art")
-	}
-	if after.tags["genre"] != genre {
-		lost.append("genre")
 	}
 	guard lost.isEmpty else {
 		throw ShellError(message: "Not changed, because it would lose: \(lost.joined(separator: ", "))")
@@ -165,8 +163,8 @@ func setGenre(_ genre: String, of file: URL) async throws {
 	_ = try file_manager.replaceItemAt(file, withItemAt: copy)
 }
 
-private let technical_tags: Set = ["encoder", "major_brand", "minor_version", "compatible_brands", "handler_name", "vendor_id", "language", "creation_time", "duration", "genre"]
-private let trackget_tags: Set = ["title", "artist", "artists", "album", "album_artist", "date", "track", "disc"]
+private let technical_tags: Set = ["encoder", "major_brand", "minor_version", "compatible_brands", "handler_name", "vendor_id", "language", "creation_time", "duration"]
+private let trackget_tags: Set = ["title", "artist", "artists", "album", "album_artist", "date", "genre", "track", "disc"]
 
 // ffmpeg renames or drops some other tags without a sign, and joins repeated ones with a bare semicolon
 func tagsAtRisk(_ tags: [String: String]) -> [String] {

@@ -51,7 +51,7 @@ struct GenreListTests {
 struct TagCheckTests {
 	@Test func findsTagsAtRisk() {
 		#expect(tagsAtRisk(["title": "A", "artists": "B; C", "encoder": "x", "duration": "00:00:05.0", "genre": "Pop"]).isEmpty)
-		#expect(tagsAtRisk(["title": "A", "artist": "B;C", "comment": "D"]) == ["artist", "comment"])
+		#expect(tagsAtRisk(["title": "A", "artist": "B;C", "comment": "D", "genre": "E;F"]) == ["artist", "comment", "genre"])
 	}
 
 	@Test func reportsMissingAndChangedTags() {
@@ -70,14 +70,36 @@ struct GenreFileTests {
 		let tags = ["title=Old", "artist=Boston", "ARTISTS=Boston; Guest", "album=Debut", "album_artist=Boston", "date=1976", "track=1/8", "disc=1/2"]
 		let song = try await makeSong("song.\(ext)", tags: tags, in: folder)
 		let before = try await readAudioInfo(song).tags
-		try await setGenre("Rock", of: song)
-		try await setGenre("Jazz", of: song)
+		try await setTags(["genre": "Rock"], of: song)
+		try await setTags(["genre": "Jazz"], of: song)
 		let info = try await readAudioInfo(song)
 		#expect(info.tags["genre"] == "Jazz")
 		#expect(info.tags["title"] == "Old")
 		#expect(lostTags(before: before, after: info.tags).isEmpty)
 		#expect(info.has_cover)
 		#expect(abs(info.duration - 5) < 0.2)
+	}
+
+	@Test(arguments: ["opus", "m4a", "mp3", "flac"])
+	func fillsEmptyTagsAndKeepsTheRest(ext: String) async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.\(ext)", tags: ["title=Old", "artist=Boston", "genre=Rock"], in: folder)
+		let before = try await readAudioInfo(song).tags
+		let added = ["album": "Älbum", "album_artist": "Boston", "date": "1976", "track": "2/8", "disc": "1/2"]
+		try await setTags(added, of: song)
+		let info = try await readAudioInfo(song)
+		#expect(lostTags(before: before.merging(added) { $1 }, after: info.tags).isEmpty)
+		#expect(info.has_cover)
+	}
+
+	@Test func refusesToJoinRepeatedGenres() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.flac", tags: ["title=Old", "genre=Rock;Pop"], in: folder)
+		await #expect(throws: ShellError.self) { try await setTags(["album": "Debut"], of: song) }
+		try await setTags(["genre": "Jazz"], of: song)
+		#expect(try await readAudioInfo(song).tags["genre"] == "Jazz")
 	}
 
 	@Test func refusesToLoseTags() async throws {
@@ -90,7 +112,7 @@ struct GenreFileTests {
 		#expect(try await readAudioInfo(song).tags["mood"] == "Calm")
 
 		let before = try Data(contentsOf: song)
-		let error = await #expect(throws: ShellError.self) { try await setGenre("Rock", of: song) }
+		let error = await #expect(throws: ShellError.self) { try await setTags(["genre": "Rock"], of: song) }
 		#expect(error?.message.contains("mood") == true)
 		#expect(try Data(contentsOf: song) == before)
 	}
@@ -102,7 +124,7 @@ struct GenreFileTests {
 		// ffmpeg shows two artist tags as "A;B"
 		let song = try await makeSong("song.\(ext)", tags: ["title=Old", "artist=A;B"], in: folder)
 		let before = try Data(contentsOf: song)
-		await #expect(throws: ShellError.self) { try await setGenre("Rock", of: song) }
+		await #expect(throws: ShellError.self) { try await setTags(["genre": "Rock"], of: song) }
 		#expect(try Data(contentsOf: song) == before)
 	}
 
@@ -110,7 +132,7 @@ struct GenreFileTests {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
 		let song = try await makeSong("song.mp3", tags: ["title=Old", "comment=Note"], in: folder)
-		try await setGenre("Rock", of: song)
+		try await setTags(["genre": "Rock"], of: song)
 		#expect(try await readAudioInfo(song).tags["comment"] == "Note")
 	}
 
@@ -118,7 +140,7 @@ struct GenreFileTests {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
 		let song = try await makeSong("song.mp3", in: folder)
-		try await setGenre("Música Popular", of: song)
+		try await setTags(["genre": "Música Popular"], of: song)
 		#expect(try await readAudioInfo(song).tags["genre"] == "Música Popular")
 	}
 
@@ -202,7 +224,7 @@ struct GenreFileTests {
 		let opus = try await makeSong("song.opus", in: folder)
 		let mp3 = try await makeSong("song.mp3", in: folder)
 		let unselected = try await makeSong("unselected.mp3", in: folder)
-		try await setGenre("Hip-Hop", of: mp3)
+		try await setTags(["genre": "Hip-Hop"], of: mp3)
 
 		let library = Library(genres: emptyGenres())
 		await library.scan(folder)

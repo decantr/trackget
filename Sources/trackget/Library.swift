@@ -160,7 +160,7 @@ final class Library {
 			status = "Tagging \(index + 1) of \(chosen.count)…"
 			progress = Double(index) / Double(chosen.count)
 			do {
-				try await setGenre(name, of: song.url)
+				try await setTags(["genre": name], of: song.url)
 				songs.removeAll { $0.id == song.id }
 				selection.remove(song.id)
 				genres.remember(name)
