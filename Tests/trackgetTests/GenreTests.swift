@@ -145,6 +145,12 @@ struct GenreFileTests {
 		#expect(info.has_video_thumbnail == expected)
 	}
 
+	@Test(arguments: [(500, 375, true), (500, 460, false), (600, 530, false), (400, 600, false), (500, 500, false)])
+	func takesOnlyWideCoversAsThumbnails(width: Int, height: Int, expected: Bool) {
+		let info = AudioInfo(duration: 1, cover_count: 1, cover_size: CGSize(width: width, height: height), chapters: [], tags: [:])
+		#expect(info.has_video_thumbnail == expected)
+	}
+
 	@Test func listsThumbnailsOnlyWhenAsked() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }

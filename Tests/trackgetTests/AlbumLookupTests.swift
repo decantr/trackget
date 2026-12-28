@@ -39,6 +39,24 @@ struct AlbumChoicesTests {
 		#expect(albums.map(\.is_same_recording) == [false])
 	}
 
+	@Test(arguments: [
+		("Dreams (Live)", "Dreams", "Rumours", ""),
+		("Dreams (Live)", "Dreams (Live)", "Rumours", "2/11"),
+		("Dreams (Live)", "Dreams", "Rumours (Live)", "2/11"),
+		("Dreams", "Dreams (Live)", "Live", "2/11"),
+	])
+	func leavesOutNumbersOfAnotherRecording(title: String, track: String, album: String, expected: String) {
+		let found = albumChoices(from: [song("A", track, album: album)], title: title, artist: "A")
+		#expect(found.map(\.track_number) == [expected])
+		#expect(found.map(\.disc_number) == [expected.isEmpty ? "" : "1/1"])
+	}
+
+	@Test func prefersTheTrackOfTheSameRecording() {
+		var live = song("A", "Dreams (Live)")
+		live.trackNumber = 5
+		#expect(albumChoices(from: [song("A", "Dreams"), live], title: "Dreams (Live)", artist: "A").map(\.track_number) == ["5/11"])
+	}
+
 	@Test func listsEachAlbumOnceWithTheSameRecordingFirst() {
 		let songs = [song("A", "Dreams (Live)", album: "Live"), song("A", "Dreams (Live)"), song("A", "Dreams"), song("A", "Dreams")]
 		let albums = albumChoices(from: songs, title: "Dreams", artist: "A")

@@ -25,6 +25,7 @@ struct AppleAlbum: Equatable, Identifiable {
 func albumChoices(from songs: [AppleSong], title: String, artist: String) -> [AppleAlbum] {
 	let wanted_title = matchKey(withoutCredits(title))
 	let wanted_artist = matchKey(artist)
+	let title_words = recordingWords(title)
 	let albums = songs.compactMap { song -> AppleAlbum? in
 		let main_artist = splitArtists(song.artistName).first ?? ""
 		guard
@@ -35,13 +36,15 @@ func albumChoices(from songs: [AppleSong], title: String, artist: String) -> [Ap
 		else {
 			return nil
 		}
+		// The studio track of a deluxe album has another number than its live version
+		let is_other_track = !title_words.isSubset(of: recordingWords("\(song.trackName) \(name)"))
 		return AppleAlbum(
 			name: name,
 			artist: song.collectionArtistName ?? (matchKey(song.artistName) == wanted_artist ? song.artistName : main_artist),
 			release_date: String(date.prefix(10)),
-			track_number: numberWithTotal(song.trackNumber, song.trackCount),
+			track_number: is_other_track ? "" : numberWithTotal(song.trackNumber, song.trackCount),
 			disc_count: song.discCount ?? 1,
-			disc_number: numberWithTotal(song.discNumber, song.discCount),
+			disc_number: is_other_track ? "" : numberWithTotal(song.discNumber, song.discCount),
 			cover_url: song.artworkUrl100.flatMap { URL(string: $0.replacingOccurrences(of: "100x100", with: "1200x1200")) },
 			is_same_recording: matchKey(withoutCredits(song.trackName)) == wanted_title && !hasVersionNote(song.trackName),
 			seconds: song.trackTimeMillis.map { Double($0) / 1000 }
@@ -58,8 +61,8 @@ private func numberWithTotal(_ number: Int?, _ total: Int?) -> String {
 	return total.map { "\(number)/\($0)" } ?? "\(number)"
 }
 
-private func sortKey(_ album: AppleAlbum) -> (Int, Int, String) {
-	(album.is_same_recording ? 0 : 1, album.disc_count > 1 ? 1 : 0, album.release_date)
+private func sortKey(_ album: AppleAlbum) -> (Int, Int, Int, String) {
+	(album.is_same_recording ? 0 : 1, album.track_number.isEmpty ? 1 : 0, album.disc_count > 1 ? 1 : 0, album.release_date)
 }
 
 @MainActor

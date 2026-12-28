@@ -53,6 +53,10 @@ struct LibrarySong: Identifiable {
 	}
 }
 
+private func leadingNumber(_ text: String?) -> Int? {
+	text?.split(separator: "/").first.flatMap { Int(trimmed(String($0))) }
+}
+
 // Tags that the file already has always stay
 func newTags(for song: LibrarySong, genre: String, album: AppleAlbum?) -> [String: String] {
 	var found = ["genre": genre]
@@ -61,9 +65,12 @@ func newTags(for song: LibrarySong, genre: String, album: AppleAlbum?) -> [Strin
 			"album": album.name, "album_artist": album.artist, "date": album.year,
 			"track": album.track_number, "disc": album.disc_number,
 		]) { $1 }
-		// Another track number means another edition, which can have other discs
-		if !song.isMissing("track"), song.tags["track"]?.split(separator: "/").first != album.track_number.split(separator: "/").first {
+		// Another track or disc number means another edition
+		if !song.isMissing("track"), leadingNumber(song.tags["track"]) != leadingNumber(album.track_number) {
 			found["disc"] = nil
+		}
+		if !song.isMissing("disc"), !album.disc_number.isEmpty, leadingNumber(song.tags["disc"]) != leadingNumber(album.disc_number) {
+			found["track"] = nil
 		}
 	}
 	return found.filter { !$0.value.isEmpty && song.isMissing($0.key) }

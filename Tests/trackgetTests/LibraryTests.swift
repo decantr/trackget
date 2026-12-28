@@ -43,8 +43,19 @@ struct NewTagsTests {
 		#expect(complete.album_summary == "new cover")
 	}
 
-	@Test func skipsDiscOfAnotherEdition() {
+	@Test func skipsNumbersOfAnotherEdition() {
 		#expect(newTags(for: song(["track": "9/20"]), genre: "", album: rumours)["disc"] == nil)
+		#expect(newTags(for: song(["disc": "2/2"]), genre: "", album: rumours)["track"] == nil)
+	}
+
+	@Test func readsNumbersWithLeadingZero() {
+		#expect(newTags(for: song(["track": "02/11"]), genre: "", album: rumours)["disc"] == "1/1")
+		#expect(newTags(for: song(["disc": "01"]), genre: "", album: rumours)["track"] == "2/11")
+	}
+
+	@Test func keepsTrackWhenTheAlbumHasNoDisc() {
+		let album = AppleAlbum(name: "Rumours", artist: "A", release_date: "1977", track_number: "2/11", disc_count: 1)
+		#expect(newTags(for: song(["disc": "1/1"]), genre: "", album: album)["track"] == "2/11")
 	}
 }
 

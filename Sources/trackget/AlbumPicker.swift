@@ -55,7 +55,7 @@ struct AlbumChoices: View {
 			VStack(alignment: .leading) {
 				Text(album.name)
 					.lineLimit(2)
-				Text("\(album.year), track \(album.track_number)" + (album.is_same_recording ? "" : ", other version"))
+				Text(album.year + (album.track_number.isEmpty ? "" : ", track \(album.track_number)") + (album.is_same_recording ? "" : ", other version"))
 					.font(.caption)
 					.foregroundStyle(.secondary)
 			}

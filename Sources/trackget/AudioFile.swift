@@ -195,7 +195,7 @@ struct AudioInfo {
 		guard cover_count == 1, let cover_size else {
 			return false
 		}
-		return abs(cover_size.width - cover_size.height) > cover_size.height * 0.1
+		return cover_size.width > cover_size.height * 1.3
 	}
 }
 
