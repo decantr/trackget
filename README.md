@@ -49,8 +49,10 @@ all of them. It also replaces wide video thumbnails with the square album cover,
 unless you turn that off. It shows what it found and writes it only when you
 apply it. Click the album details to choose another album.
 
-It never replaces a tag that a song already has. Apple allows about 20 searches
-a minute, so a large folder takes a while.
+It never replaces a tag that a song already has, with one exception: a split
+song whose album is only the name of the whole song gets all details of the real
+album. Its genre stays. Apple allows about 20 searches a minute, so a large
+folder takes a while.
 
 ## Development
 

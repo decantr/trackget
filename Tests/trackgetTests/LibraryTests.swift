@@ -26,6 +26,14 @@ struct NewTagsTests {
 		#expect(newTags(for: song(tags), genre: "Rock", album: rumours) == ["album_artist": "Fleetwood Mac", "disc": "1/1"])
 	}
 
+	@Test func replacesAlbumNamedAfterTheWholeSong() {
+		let split = song(all.merging(["title": "Long Time", "album": "Foreplay / Long Time", "track": "2/2"]) { $1 })
+		#expect(split.missing == ["album", "album artist", "year", "track"])
+		#expect(newTags(for: split, genre: "Pop", album: rumours) == all.filter { $0.key != "genre" })
+		#expect(song(all.merging(["title": "Rumours"]) { $1 }).missing.isEmpty)
+		#expect(song(all.merging(["title": "Long Time", "album": "One / Two"]) { $1 }).missing.isEmpty)
+	}
+
 	@Test func offersOnlyTheCover() {
 		var complete = song(all)
 		complete.chosen_album = AppleAlbum(name: "Rumours", artist: "A", release_date: "1977", track_number: "2", disc_count: 1, cover_url: URL(fileURLWithPath: "/cover.jpg"))
@@ -208,6 +216,20 @@ struct LibrarySearchTests {
 		#expect(searched == ["Two", "One", "Three"])
 		#expect(library.selection == [library.songs[0].id, library.songs[2].id])
 		#expect(library.songs_to_search.isEmpty)
+	}
+
+	@Test func searchesPartByTheWholeSong() async {
+		var searched: [String] = []
+		let live = AppleAlbum(name: "Live", artist: "A", release_date: "1980", track_number: "1", disc_count: 1, is_same_recording: false, seconds: 257)
+		let library = library { title, _ in
+			searched.append(title)
+			return AppleMatch(artist: "Fleetwood Mac", genre: nil, albums: [rumours, live])
+		}
+		library.songs = [song(["title": "Long Time", "artist": "Fleetwood Mac", "album": "Foreplay / Long Time", "track": "2/2"])]
+		await library.findDetails()
+		#expect(searched == ["Foreplay / Long Time"])
+		#expect(library.songs[0].new_tags["album"] == "Rumours")
+		#expect(library.songs[0].new_tags["track"] == "2/11")
 	}
 
 	@Test func setsGenreOnlyWhereItIsMissing() {

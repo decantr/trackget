@@ -39,8 +39,17 @@ struct LibrarySong: Identifiable {
 	}
 	var missing_text: String { missing.joined(separator: ", ") }
 
+	// Without an album, a split names it after the whole song, such as "Foreplay / Long Time", and numbers the parts 1/2 and 2/2
+	var whole_song: String? {
+		guard let album = tags["album"] else {
+			return nil
+		}
+		let songs = songKeys(album)
+		return songs.count > 1 && songs.contains(matchKey(withoutVersionNotes(title))) ? album : nil
+	}
+
 	func isMissing(_ key: String) -> Bool {
-		trimmed(tags[key] ?? "").isEmpty
+		trimmed(tags[key] ?? "").isEmpty || (whole_song != nil && key != "genre")
 	}
 }
 
@@ -126,7 +135,7 @@ final class Library {
 			status = "Finding details \(checked + 1) of \(waiting.count)…"
 			limit.record(at: .now)
 			do {
-				if let match = try await find_match(song.title, song.artist), let index = songs.firstIndex(where: { $0.id == song.id }) {
+				if let match = try await find_match(song.whole_song ?? song.title, song.artist), let index = songs.firstIndex(where: { $0.id == song.id }) {
 					songs[index].found_genre = genres.matched(match.genre ?? "")
 					songs[index].album_choices = song.isMissing("album") ? match.albums : editions(of: song.tags["album"] ?? "", in: match.albums)
 					songs[index].chosen_album = await findAlbum(for: song, in: match.albums)
@@ -163,11 +172,11 @@ final class Library {
 		if !song.isMissing("album") {
 			return matchingAlbum(named: song.tags["album"] ?? "", title: song.title, in: albums)
 		}
-		guard !fitsOnlyOtherRecording(song.duration, albums) else {
+		guard song.whole_song != nil || !fitsOnlyOtherRecording(song.duration, albums) else {
 			return nil
 		}
 		// The song can still get its genre when the model fails
-		return try? await originalAlbum(from: albums, videoTitle: song.file_name, title: song.title, artist: song.artist)
+		return try? await originalAlbum(from: albums, videoTitle: song.file_name, title: song.whole_song ?? song.title, artist: song.artist)
 	}
 
 	func useAlbum(_ album: AppleAlbum?, for song: LibrarySong) {
