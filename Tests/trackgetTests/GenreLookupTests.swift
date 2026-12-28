@@ -3,7 +3,7 @@ import Testing
 @testable import trackget
 
 struct PickMatchTests {
-	private func song(_ artist: String, _ track: String, _ genre: String) -> AppleSong {
+	private func song(_ artist: String, _ track: String, _ genre: String?) -> AppleSong {
 		AppleSong(artistName: artist, trackName: track, primaryGenreName: genre)
 	}
 
@@ -24,6 +24,16 @@ struct PickMatchTests {
 			song("M83", "Midnight City", "Rock"),
 		]
 		#expect(pickMatch(from: songs, title: "Midnight City", artist: "M83")?.genre == "Rock")
+		#expect(pickMatch(from: songs, title: "Midnight City (Eric Prydz Private Remix)", artist: "M83")?.genre == "Dance")
+	}
+
+	@Test func prefersSongOverMedley() {
+		let medley = song("Boston", "Foreplay / Long Time", "Pop")
+		#expect(pickMatch(from: [medley, medley, song("Boston", "Long Time", "Rock")], title: "Long Time", artist: "Boston")?.genre == "Rock")
+	}
+
+	@Test func keepsMatchWithoutGenre() {
+		#expect(pickMatch(from: [song("Boston", "Long Time", nil)], title: "Long Time", artist: "BOSTON") == AppleMatch(artist: "Boston", genre: nil))
 	}
 
 	@Test func mostCommonGenreWins() {
@@ -67,8 +77,15 @@ struct LibrarySuggestionTests {
 		let library = library { title, _ in title == "Two" ? nil : "Rock" }
 		await library.suggestGenres()
 		#expect(library.songs.map(\.suggested_genre) == ["Rock", "", "Rock"])
-		#expect(library.selected_suggestions.map(\.title) == ["One", "Three"])
+		#expect(library.selection == Set([library.songs[0].id, library.songs[2].id]))
 		#expect(!library.busy)
+	}
+
+	@Test func suggestsKnownSpelling() async {
+		let library = library { _, _ in "Hip Hop" }
+		library.genres.remember("Hip-Hop")
+		await library.suggestGenres()
+		#expect(library.songs.map(\.suggested_genre) == ["Hip-Hop", "Hip-Hop", "Hip-Hop"])
 	}
 
 	@Test func keepsSuggestionsWhenSearchFails() async {
@@ -84,13 +101,21 @@ struct LibrarySuggestionTests {
 		#expect(!library.busy)
 	}
 
-	@Test func stops() async {
+	@Test func stopsAndContinues() async {
+		var searched: [String] = []
 		var library: Library!
-		library = self.library { _, _ in
-			library.stopSuggesting()
+		library = self.library { title, _ in
+			searched.append(title)
+			if title == "One" {
+				library.stopSuggesting()
+			}
 			return "Rock"
 		}
 		await library.suggestGenres()
 		#expect(library.songs.map(\.suggested_genre) == ["Rock", "", ""])
+
+		await library.suggestGenres()
+		#expect(library.songs.map(\.suggested_genre) == ["Rock", "Rock", "Rock"])
+		#expect(searched == ["One", "Two", "Three"])
 	}
 }

@@ -106,6 +106,14 @@ struct GenreFileTests {
 		#expect(try Data(contentsOf: song) == before)
 	}
 
+	@Test func keepsCommentInMp3() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.mp3", tags: ["title=Old", "comment=Note"], in: folder)
+		try await setGenre("Rock", of: song)
+		#expect(try await readAudioInfo(song).tags["comment"] == "Note")
+	}
+
 	@Test func setsGenreWithOtherLetters() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
@@ -118,21 +126,25 @@ struct GenreFileTests {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
 		let song = try await makeSong("song.mp3", tags: ["title=Old", "artist=Boston", "genre=Rock"], in: folder)
-		let editor = Editor(genres: emptyGenres())
+		let genres = emptyGenres()
+		genres.remember("Hip-Hop")
+		let editor = Editor(genres: genres)
 		await editor.open(song)
 		#expect(editor.genre == "Rock")
 
 		editor.genre = "Jazz"
 		await editor.save(to: folder)
 		#expect(try await readAudioInfo(folder.appendingPathComponent("Boston - Old.mp3")).tags["genre"] == "Jazz")
+		#expect(genres.names == ["Hip-Hop", "Jazz"])
 
+		editor.genre = "hip hop"
 		editor.seek(2.5)
 		editor.split()
 		editor.parts[0].title = "One"
 		editor.parts[1].title = "Two"
 		await editor.save(to: folder)
 		for title in ["One", "Two"] {
-			#expect(try await readAudioInfo(folder.appendingPathComponent("Boston - \(title).mp3")).tags["genre"] == "Jazz")
+			#expect(try await readAudioInfo(folder.appendingPathComponent("Boston - \(title).mp3")).tags["genre"] == "Hip-Hop")
 		}
 		editor.close()
 	}

@@ -56,4 +56,9 @@ struct Mp3GenreTests {
 		#expect(throws: ShellError.self) { try mp3WithGenre(file(version: 3, flags: 0x80, frames: kept, padding: 0), genre: "Rock") }
 		#expect(throws: ShellError.self) { try mp3WithGenre(file(version: 3, frames: Array(kept.dropLast(3)), padding: 0), genre: "Rock") }
 	}
+
+	@Test func refusesFileThatEndsInsideItsTag() {
+		let cut = file(version: 3, frames: [], padding: 50).prefix(30)
+		#expect(throws: ShellError.self) { try mp3WithGenre(cut, genre: "Rock") }
+	}
 }
