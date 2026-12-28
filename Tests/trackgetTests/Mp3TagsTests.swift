@@ -67,6 +67,12 @@ struct Mp3TagsTests {
 		#expect(result == file(version: 3, frames: frame("TCON", [0] + "Rock".utf8), padding: 1024))
 	}
 
+	@Test func addsLargeCoverToBareFile() throws {
+		let picture = Data([0xFF, 0xD8] + [UInt8](repeating: 9, count: 298))
+		let result = try mp3WithTags(Data(audio), tags: [:], cover: picture)
+		#expect(result == file(version: 3, frames: frame("APIC", [0] + "image/jpeg".utf8 + [0, 3, 0] + picture), padding: 1024))
+	}
+
 	// Some programs write plain sizes in ID3v2.4, so 256 reads as 128 and the next frame seems to start inside the cover
 	@Test func refusesPlainSizesInVersion4() {
 		let cover = Array("APIC".utf8) + [0, 0, 1, 0, 0, 0] + [UInt8](repeating: 0, count: 256)

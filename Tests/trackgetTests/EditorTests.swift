@@ -23,6 +23,14 @@ struct EditorTests {
 		#expect(editor.boundaries == [0, 40, 100])
 	}
 
+	@Test func medleyPartsShareTheTrackOfTheAlbum() {
+		let editor = editor()
+		editor.track_number = "3/8"
+		editor.seek(40)
+		editor.split()
+		#expect(editor.part_tracks == ["3/8", "3/8"])
+	}
+
 	@Test func splitKeepsCutsInOrder() {
 		let editor = editor(title: "One")
 		editor.seek(60)

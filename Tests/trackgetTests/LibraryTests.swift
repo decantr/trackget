@@ -27,7 +27,7 @@ struct NewTagsTests {
 	}
 
 	@Test func replacesAlbumNamedAfterTheWholeSong() {
-		let split = song(all.merging(["title": "Long Time", "album": "Foreplay / Long Time", "track": "2/2"]) { $1 })
+		let split = song(all.merging(["title": "Long Time", "album": "Foreplay / Long Time", "track": "1/2"]) { $1 })
 		#expect(split.missing == ["album", "album artist", "year", "track"])
 		#expect(newTags(for: split, genre: "Pop", album: rumours) == all.filter { $0.key != "genre" })
 		#expect(song(all.merging(["title": "Rumours"]) { $1 }).missing.isEmpty)
@@ -70,6 +70,7 @@ struct SongLengthTests {
 		#expect(!fitsOnlyOtherRecording(257, albums))
 		#expect(!fitsOnlyOtherRecording(200, albums))
 		#expect(!fitsOnlyOtherRecording(257, albums + [album(257, same_recording: false)]))
+		#expect(fitsOnlyOtherRecording(267, albums + [album(267, same_recording: false)]))
 	}
 }
 
@@ -151,6 +152,7 @@ struct LibrarySearchTests {
 		await library.findDetails()
 		#expect(genres(library) == ["Rock", "Rock", "Rock"])
 		#expect(searched == ["One", "Two", "Three"])
+		#expect(library.selection == Set(library.songs.map(\.id)))
 	}
 
 	@Test func stopsWhileItWaitsForTheLimit() async {

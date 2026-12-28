@@ -54,8 +54,10 @@ struct PartTests {
 	@Test func writesTrackAndDiscOfMedleyParts() {
 		let model = Model(genres: GenreList(defaults: nil))
 		model.title = "Foreplay / Long Time"
+		model.track_number = "3/8"
 		model.disc_number = "1/1"
 		model.setSplit(true)
+		#expect(model.part_tracks == ["3/8", "3/8"])
 		func tags(_ key: String) -> String? {
 			model.partTags(model.parts[1], track: "3/8", ext: "mp3").first { $0.0 == key }?.1
 		}
