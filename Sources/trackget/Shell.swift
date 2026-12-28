@@ -30,6 +30,18 @@ func runProcess(
 	return process.terminationStatus
 }
 
+@MainActor
+func toolVersion(_ executable: URL) async throws -> String {
+	var version = ""
+	let status = try await runProcess(executable, ["--version"]) { line in
+		version = trimmed(line)
+	}
+	if status != 0 || version.isEmpty {
+		throw ShellError(message: "exit code \(status) \(version)")
+	}
+	return version
+}
+
 func toolEnvironment() -> [String: String] {
 	var env = ProcessInfo.processInfo.environment
 	// Only our own bin dir plus system paths, so brew versions are never picked up

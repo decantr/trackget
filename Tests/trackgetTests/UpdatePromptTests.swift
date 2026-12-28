@@ -33,6 +33,17 @@ struct UpdatePromptTests {
 		#expect(model.log.isEmpty)
 	}
 
+	@Test func readsToolVersion() async throws {
+		#expect(try await toolVersion(URL(fileURLWithPath: "/bin/echo")) == "--version")
+	}
+
+	@Test(arguments: ["/bin/ls", "/usr/bin/true"])
+	func refusesVersionOfBrokenTool(path: String) async {
+		await #expect(throws: ShellError.self) {
+			try await toolVersion(URL(fileURLWithPath: path))
+		}
+	}
+
 	@Test func asksForAppUpdate() {
 		let model = model()
 		let address = URL(fileURLWithPath: "/TrackGet.zip")

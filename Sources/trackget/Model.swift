@@ -227,14 +227,9 @@ final class Model {
 	}
 
 	private func readYtDlpVersions() async -> String {
-		var version = ""
+		let version: String
 		do {
-			let status = try await runProcess(Tools.path("yt-dlp"), ["--version"]) { line in
-				version = trimmed(line)
-			}
-			if status != 0 || version.isEmpty {
-				throw ShellError(message: "exit code \(status) \(version)")
-			}
+			version = try await toolVersion(Tools.path("yt-dlp"))
 		} catch {
 			appendLog("!! yt-dlp did not start: \(error.localizedDescription)")
 			return "yt-dlp did not start, see log"
