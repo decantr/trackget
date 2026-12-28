@@ -45,6 +45,7 @@ final class Model {
 	var parts: [Part] = []
 	var split_parts = false
 	var chapter_count = 0
+	var apple_album: AppleAlbum?
 
 	var busy = false
 	var progress: Double?
@@ -66,6 +67,14 @@ final class Model {
 			return false
 		}
 		return installed_version.compare(latest_version, options: .numeric) == .orderedAscending
+	}
+
+	// Another album name typed by hand makes Apple's cover wrong
+	var cover_url: URL? {
+		guard let apple_album, isSameAlbum(apple_album.name, album) else {
+			return nil
+		}
+		return apple_album.cover_url
 	}
 
 	var should_offer_update: Bool { !update_declined && (update_available || app_update != nil) }
@@ -130,6 +139,7 @@ final class Model {
 		parts = []
 		split_parts = false
 		chapter_count = 0
+		apple_album = nil
 		saved_file = nil
 		status = ""
 	}
@@ -266,11 +276,14 @@ final class Model {
 			self.artist = guess.artist
 			self.artists = guess.artists.joined(separator: "; ")
 			let site_album = fields["album"] ?? ""
-			let apple_album = site_album.isEmpty ? await self.findAlbum(track, video_title: fields["video_title"] ?? "") : nil
-			self.album = apple_album?.name ?? site_album
-			self.album_artist = apple_album?.artist ?? ""
-			self.track_number = apple_album?.track_number ?? ""
-			self.year = apple_album?.year ?? fields["year"] ?? ""
+			let found = site_album.isEmpty
+				? await self.findAlbum(track, video_title: fields["video_title"] ?? "")
+				: matchingAlbum(named: site_album, in: track.albums)
+			self.apple_album = found
+			self.album = site_album.isEmpty ? found?.name ?? "" : site_album
+			self.album_artist = found?.artist ?? ""
+			self.track_number = found?.track_number ?? ""
+			self.year = (site_album.isEmpty ? found?.year : nil) ?? fields["year"] ?? ""
 			self.genre = self.genres.matched(track.genre ?? fields["genre"] ?? "")
 			let chapters = decodeChapters(fields["chapters"] ?? "")
 			self.chapter_count = chapters.count
@@ -332,20 +345,39 @@ final class Model {
 			self.progress = nil
 			try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
+			let cover = await self.fetchCover(into: temp_dir)
 			if self.split_parts {
-				try await self.saveParts(from: source, removed: removed, to: folder)
+				try await self.saveParts(from: source, cover: cover, removed: removed, to: folder)
 				self.genres.remember(self.genre)
 				return
 			}
 			let target = uniqueFile(in: folder, name: "\(trimmed(self.artist)) - \(trimmed(self.title))", ext: source.pathExtension)
-			try await writeAudio(from: source, to: target, tags: self.trackTags(ext: target.pathExtension), log: self.appendLog)
+			try await writeAudio(from: source, to: target, tags: self.trackTags(ext: target.pathExtension), cover: cover, log: self.appendLog)
 			self.saved_file = target
 			self.genres.remember(self.genre)
 			self.status = "Saved \(target.lastPathComponent)"
 		}
 	}
 
-	private func saveParts(from source: URL, removed: [Chapter], to folder: URL) async throws {
+	private func fetchCover(into folder: URL) async -> URL? {
+		guard let cover_url else {
+			return nil
+		}
+		do {
+			let (data, response) = try await URLSession.shared.data(from: cover_url)
+			if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+				throw HTTPError(status: http.statusCode, address: cover_url.absoluteString)
+			}
+			let file = folder.appendingPathComponent("apple-cover.jpg")
+			try data.write(to: file)
+			return file
+		} catch {
+			appendLog("!! Kept the video thumbnail, because the album cover failed: \(error.localizedDescription)")
+			return nil
+		}
+	}
+
+	private func saveParts(from source: URL, cover: URL?, removed: [Chapter], to folder: URL) async throws {
 		let starts = parts.compactMap(\.start)
 		let included = parts.indices.filter { parts[$0].include }
 		var saved = 0
@@ -360,7 +392,7 @@ final class Model {
 			status = "Saving part \(number + 1) of \(included.count)…"
 			let target = uniqueFile(in: folder, name: "\(trimmed(part.artist)) - \(trimmed(part.title))", ext: source.pathExtension)
 			let tags = partTags(part, number: number + 1, of: included.count, ext: target.pathExtension)
-			try await writeAudio(from: source, to: target, tags: tags, range: (start, end), log: appendLog)
+			try await writeAudio(from: source, to: target, tags: tags, cover: cover, range: (start, end), log: appendLog)
 			saved_file = target
 			saved += 1
 		}

@@ -47,6 +47,27 @@ struct AudioFileTests {
 		#expect(data.range(of: Data("=3/8".utf8)) == nil)
 	}
 
+	@Test(arguments: ["opus", "m4a", "mp3", "flac"])
+	func replacesCover(ext: String) async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let source = try await makeSong("source.\(ext)", in: folder)
+		let cover = folder.appendingPathComponent("new.jpg")
+		try await runFfmpeg(["-f", "lavfi", "-i", "color=blue:s=80x80", "-frames:v", "1", "-update", "1", cover.path])
+
+		let target = folder.appendingPathComponent("target.\(ext)")
+		try await writeAudio(from: source, to: target, tags: [("title", "New")], cover: cover, range: (1, 3), log: { _ in })
+		let info = try await readAudioInfo(target)
+		#expect(info.cover_count == 1)
+		#expect(info.tags["title"] == "New")
+		#expect(info.tags["artist"] == "Boston")
+		#expect(abs(info.duration - 2) < 0.2)
+
+		let saved_cover = folder.appendingPathComponent("saved.jpg")
+		try await runFfmpeg(["-i", target.path, "-map", "0:v:0", "-c", "copy", "-f", "image2", "-update", "1", saved_cover.path])
+		#expect(try Data(contentsOf: saved_cover) == Data(contentsOf: cover))
+	}
+
 	@Test func keepsOpusCover() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }

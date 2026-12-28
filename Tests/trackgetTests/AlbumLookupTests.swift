@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import trackget
 
@@ -5,13 +6,17 @@ struct AlbumChoicesTests {
 	private func song(_ artist: String, _ track: String, album: String = "Rumours", by album_artist: String? = nil) -> AppleSong {
 		AppleSong(
 			artistName: artist, trackName: track, primaryGenreName: "Rock", collectionName: album,
-			collectionArtistName: album_artist, releaseDate: "1977-02-04T08:00:00Z", trackNumber: 2, trackCount: 11, discCount: 1
+			collectionArtistName: album_artist, releaseDate: "1977-02-04T08:00:00Z", trackNumber: 2, trackCount: 11, discCount: 1,
+			artworkUrl100: "https://a.example/cover.jpg/100x100bb.jpg"
 		)
 	}
 
 	@Test func readsAlbumDetails() {
 		let albums = albumChoices(from: [song("Fleetwood Mac", "Dreams")], title: "Dreams", artist: "fleetwood mac")
-		#expect(albums == [AppleAlbum(name: "Rumours", artist: "Fleetwood Mac", release_date: "1977-02-04", track_number: "2/11", disc_count: 1)])
+		let cover_url = URL(string: "https://a.example/cover.jpg/1200x1200bb.jpg")
+		#expect(albums == [
+			AppleAlbum(name: "Rumours", artist: "Fleetwood Mac", release_date: "1977-02-04", track_number: "2/11", disc_count: 1, cover_url: cover_url),
+		])
 		#expect(albums.first?.year == "1977")
 	}
 
@@ -72,6 +77,32 @@ struct ChooseAlbumTests {
 	@Test func prefersPlainEditionWithoutAskingTheModel() async throws {
 		let albums = [album("Rumours (Deluxe Edition)", "1977-02-04"), album("Rumours", "1977-02-04")]
 		#expect(try await choose(albums, model_choice: nil) == "Rumours")
+	}
+}
+
+@MainActor
+struct AlbumCoverTests {
+	private func album(_ name: String) -> AppleAlbum {
+		AppleAlbum(
+			name: name, artist: "A", release_date: "1977-02-04", track_number: "1/9", disc_count: 1,
+			cover_url: URL(string: "https://a.example/\(name.count).jpg")
+		)
+	}
+
+	@Test func findsTheAlbumOfTheSite() {
+		let albums = [album("Rumours (Deluxe Edition)"), album("Rumours"), album("Greatest Hits")]
+		#expect(matchingAlbum(named: "rumours (deluxe edition)", in: albums) == albums[0])
+		#expect(matchingAlbum(named: "Rumours (2004 Remaster)", in: albums) == albums[1])
+		#expect(matchingAlbum(named: "Tusk", in: albums) == nil)
+	}
+
+	@Test func dropsCoverWhenTheAlbumChanges() {
+		let model = Model(genres: GenreList(defaults: nil))
+		model.apple_album = album("Rumours")
+		model.album = "Rumours"
+		#expect(model.cover_url == model.apple_album?.cover_url)
+		model.album = "Tusk"
+		#expect(model.cover_url == nil)
 	}
 }
 

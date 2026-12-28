@@ -6,6 +6,7 @@ func writeAudio(
 	from source: URL,
 	to target: URL,
 	tags: [(String, String)],
+	cover: URL? = nil,
 	range: (Double, Double?)? = nil,
 	log: (String) -> Void
 ) async throws {
@@ -19,7 +20,7 @@ func writeAudio(
 		}
 	}
 	if is_ogg {
-		cover_file = try await oggCoverFile(source)
+		cover_file = try await oggCoverFile(source, cover: cover)
 	}
 
 	var arguments = ["-nostdin", "-y", "-v", "error"]
@@ -34,10 +35,14 @@ func writeAudio(
 	arguments += ["-i", source.path]
 	if let cover_file {
 		arguments += ["-f", "ffmetadata", "-i", cover_file.path, "-map_metadata", "1"]
+	} else if let cover {
+		arguments += ["-i", cover.path]
 	}
 	arguments += ["-map", "0:a"]
 	if !is_ogg {
-		arguments += ["-map", "0:v?"]
+		arguments += cover == nil
+			? ["-map", "0:v?"]
+			: ["-map", "1:v", "-disposition:v", "attached_pic", "-metadata:s:v", "comment=Cover (front)"]
 	}
 	arguments += ["-c", "copy"]
 	if range != nil {
@@ -80,11 +85,16 @@ private func vorbisTags(_ key: String, _ value: String) -> [(String, String)] {
 
 // ffmpeg cannot write a cover art stream to Ogg, only the tag that holds the picture; a file avoids the argument size limit
 @MainActor
-private func oggCoverFile(_ source: URL) async throws -> URL? {
+private func oggCoverFile(_ source: URL, cover: URL?) async throws -> URL? {
+	let base = FileManager.default.temporaryDirectory.appendingPathComponent("trackget-cover-\(UUID().uuidString)")
+	let metadata_file = base.appendingPathExtension("txt")
+	if let cover {
+		try oggCoverMetadata(Data(contentsOf: cover)).write(to: metadata_file, atomically: true, encoding: .utf8)
+		return metadata_file
+	}
 	guard try await readAudioInfo(source).has_cover else {
 		return nil
 	}
-	let base = FileManager.default.temporaryDirectory.appendingPathComponent("trackget-cover-\(UUID().uuidString)")
 	let picture_file = base.appendingPathExtension("jpg")
 	defer { try? FileManager.default.removeItem(at: picture_file) }
 	let status = try await runProcess(
@@ -94,7 +104,6 @@ private func oggCoverFile(_ source: URL) async throws -> URL? {
 	guard status == 0 else {
 		throw ShellError(message: "Could not read the cover art of \(source.lastPathComponent)")
 	}
-	let metadata_file = base.appendingPathExtension("txt")
 	try oggCoverMetadata(Data(contentsOf: picture_file)).write(to: metadata_file, atomically: true, encoding: .utf8)
 	return metadata_file
 }

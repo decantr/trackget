@@ -7,6 +7,7 @@ struct AppleAlbum: Equatable {
 	let release_date: String
 	let track_number: String
 	let disc_count: Int
+	var cover_url: URL?
 
 	var year: String { String(release_date.prefix(4)) }
 }
@@ -29,7 +30,8 @@ func albumChoices(from songs: [AppleSong], title: String, artist: String) -> [Ap
 			artist: song.collectionArtistName ?? (matchKey(song.artistName) == wanted_artist ? song.artistName : main_artist),
 			release_date: String(date.prefix(10)),
 			track_number: [song.trackNumber, song.trackCount].compactMap { $0.map(String.init) }.joined(separator: "/"),
-			disc_count: song.discCount ?? 1
+			disc_count: song.discCount ?? 1,
+			cover_url: song.artworkUrl100.flatMap { URL(string: $0.replacingOccurrences(of: "100x100", with: "1200x1200")) }
 		)
 	}
 }
@@ -45,13 +47,20 @@ func chooseAlbum(
 	guard let earliest = originals.min(by: { ($0.disc_count > 1 ? 1 : 0, $0.release_date) < ($1.disc_count > 1 ? 1 : 0, $1.release_date) }) else {
 		return nil
 	}
-	let editions = originals.filter { albumKey($0) == albumKey(earliest) }
-	if albums.contains(where: { albumKey($0) != albumKey(earliest) }) {
-		guard let choice = try await ask_model(), albumKey(choice) == albumKey(earliest) else {
+	if !albums.allSatisfy({ isSameAlbum($0.name, earliest.name) }) {
+		guard let choice = try await ask_model(), isSameAlbum(choice.name, earliest.name) else {
 			return nil
 		}
 	}
-	return editions.min { $0.name.count < $1.name.count }
+	return plainEdition(of: earliest.name, in: originals)
+}
+
+func matchingAlbum(named name: String, in albums: [AppleAlbum]) -> AppleAlbum? {
+	albums.first { matchKey($0.name) == matchKey(name) } ?? plainEdition(of: name, in: albums)
+}
+
+private func plainEdition(of name: String, in albums: [AppleAlbum]) -> AppleAlbum? {
+	albums.filter { isSameAlbum($0.name, name) }.min { $0.name.count < $1.name.count }
 }
 
 @Generable
@@ -105,6 +114,6 @@ private func isCollection(_ album: AppleAlbum, artist: String) -> Bool {
 		|| matchKey(album.artist) != matchKey(artist)
 }
 
-private func albumKey(_ album: AppleAlbum) -> String {
-	matchKey(withoutVersionNotes(album.name))
+func isSameAlbum(_ name: String, _ other: String) -> Bool {
+	matchKey(withoutVersionNotes(name)) == matchKey(withoutVersionNotes(other))
 }

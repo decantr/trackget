@@ -38,7 +38,8 @@ tags them in place. The searches send the title and artist to Apple.
 
 When the site gives no album, Look Up also fills in the album, year and track
 number from Apple. It leaves them alone for live versions, covers and remixes,
-and when it is not sure which album is the original.
+and when it is not sure which album is the original. With an Apple album, the
+file gets the square album cover instead of the video thumbnail.
 
 ## Development
 

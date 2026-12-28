@@ -29,6 +29,13 @@ struct DownloadView: View {
 					TextField("Title", text: $model.title)
 					TextField("Artist", text: $model.artist)
 					GenreField(genre: $model.genre, genres: model.genres)
+					if let cover_url = model.cover_url {
+						LabeledContent("Album cover") {
+							AsyncImage(url: cover_url) { $0.resizable() } placeholder: { ProgressView().controlSize(.small) }
+								.frame(width: 64, height: 64)
+								.clipShape(.rect(cornerRadius: 4))
+						}
+					}
 					ClickableDisclosure(title: "More details", is_expanded: $show_more) {
 						TextField("Album", text: $model.album)
 						TextField("All artists", text: $model.artists, prompt: Text("Artist; Featured artist"))
