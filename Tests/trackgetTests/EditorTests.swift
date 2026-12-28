@@ -103,6 +103,21 @@ struct EditorTests {
 		#expect(long_time.tags["album"] == "Foreplay")
 		editor.close()
 	}
+
+	@Test(.enabled(if: FileManager.default.isExecutableFile(atPath: Tools.path("ffmpeg").path)))
+	func savesTheTrackOfTheAlbumInMedleyPart() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.mp3", tags: ["title=Foreplay / Long Time", "artist=Boston", "track=3/8"], in: folder)
+		let editor = Editor()
+		await editor.open(song)
+		editor.seek(2)
+		editor.split()
+		editor.parts[0].include = false
+		await editor.save(to: folder)
+		#expect(try await readAudioInfo(folder.appendingPathComponent("Boston - Long Time.mp3")).tags["track"] == "3/8")
+		editor.close()
+	}
 }
 
 @MainActor

@@ -225,6 +225,7 @@ struct AlbumCoverTests {
 		model.url = "https://a.example"
 		#expect(model.album_choices.isEmpty)
 		#expect(model.apple_album == nil)
+		#expect([model.track_number, model.disc_number] == ["", ""])
 	}
 
 	@Test func fillsAndClearsAlbumDetails() {

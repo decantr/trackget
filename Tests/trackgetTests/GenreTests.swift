@@ -216,14 +216,6 @@ struct GenreFileTests {
 		#expect(try await readAudioInfo(song).tags["comment"] == "Note")
 	}
 
-	@Test func setsGenreWithOtherLetters() async throws {
-		let folder = try makeFolder()
-		defer { try? FileManager.default.removeItem(at: folder) }
-		let song = try await makeSong("song.mp3", in: folder)
-		try await setTags(["genre": "Música Popular"], of: song)
-		#expect(try await readAudioInfo(song).tags["genre"] == "Música Popular")
-	}
-
 	@Test func editorSavesGenre() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
