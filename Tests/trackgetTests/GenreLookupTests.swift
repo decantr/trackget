@@ -27,6 +27,11 @@ struct PickMatchTests {
 		#expect(pickMatch(from: songs, title: "Midnight City (Eric Prydz Private Remix)", artist: "M83")?.genre == "Dance")
 	}
 
+	@Test(arguments: ["Midnight City (Remixes)", "Midnight City (Remixed by Bob)"])
+	func doesNotTakeRemixForTheSong(title: String) {
+		#expect(pickMatch(from: [song("M83", "Midnight City", "Rock")], title: title, artist: "M83") == nil)
+	}
+
 	@Test func prefersSongOverMedley() {
 		let medley = song("Boston", "Foreplay / Long Time", "Pop")
 		#expect(pickMatch(from: [medley, medley, song("Boston", "Long Time", "Rock")], title: "Long Time", artist: "Boston")?.genre == "Rock")

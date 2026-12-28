@@ -57,19 +57,19 @@ func guessTrack(videoTitle video_title: String, uploader: String) -> TrackGuess 
 }
 
 private func removeNoise(_ text: String) -> String {
+	let bar = text.firstRange(of: /\s+\|\s+/)
+	return removeNoisyBrackets(String(text[..<(bar?.lowerBound ?? text.endIndex)]))
+}
+
+private func removeNoisyBrackets(_ text: String) -> String {
 	let noise_words = /(?i)\b(official|video|audio|lyrics?|visuali[sz]er|hd|hq|4k|m\/?v)\b/
-	var result = text
-	if let bar = result.firstRange(of: /\s+\|\s+/) {
-		result = String(result[..<bar.lowerBound])
-	}
-	result = result.replacing(/\s*[\(\[]([^\)\]]*)[\)\]]/) { match in
+	return text.replacing(/\s*[\(\[]([^\)\]]*)[\)\]]/) { match in
 		match.1.contains(noise_words) ? "" : String(match.0)
 	}
-	return result
 }
 
 func bracketedGuests(_ video_title: String) -> [String] {
-	removeNoise(video_title).firstMatch(of: bracketed_featuring).map { splitArtists(String($0.1)) } ?? []
+	removeNoisyBrackets(video_title).firstMatch(of: bracketed_featuring).map { splitArtists(String($0.1)) } ?? []
 }
 
 private var bracketed_featuring: Regex<(Substring, Substring)> {

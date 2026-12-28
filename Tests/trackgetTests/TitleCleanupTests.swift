@@ -44,9 +44,14 @@ struct TrackFromModelTests {
 		#expect(track?.title == "Lightning Crashes")
 	}
 
-	@Test func keepsOnlyGuestsInBrackets() {
-		let expected = TrackGuess(artist: "Daft Punk", title: "Get Lucky (feat. Pharrell Williams)", featured: ["Pharrell Williams"])
-		#expect(trackFromModel(title: "Get Lucky", artist: "Daft Punk", videoTitle: "Daft Punk Get Lucky (ft. Pharrell Williams)") == expected)
+	@Test(arguments: ["Daft Punk Get Lucky (ft. Pharrell Williams & Nile Rodgers)", "Daft Punk | Get Lucky (ft. Pharrell Williams & Nile Rodgers) [Official Audio]"])
+	func keepsGuestsInBrackets(video_title: String) {
+		let track = trackFromModel(title: "Get Lucky", artist: "Daft Punk", videoTitle: video_title)
+		#expect(track?.title == "Get Lucky (feat. Pharrell Williams & Nile Rodgers)")
+		#expect(track?.featured == ["Pharrell Williams", "Nile Rodgers"])
+	}
+
+	@Test func ignoresGuestsWithoutBrackets() {
 		let unclear = trackFromModel(title: "Get Lucky", artist: "Daft Punk", videoTitle: "Daft Punk ft. Pharrell Williams Get Lucky lyrics")
 		#expect(unclear == TrackGuess(artist: "Daft Punk", title: "Get Lucky"))
 	}

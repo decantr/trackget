@@ -51,7 +51,7 @@ func modelGuess(videoTitle video_title: String, uploader: String) async throws -
 
 func trackFromModel(title: String, artist: String, videoTitle video_title: String) -> TrackGuess? {
 	// Without this word a cover or remix would match the original song
-	guard versionWords(video_title).isSubset(of: versionWords(title)) else {
+	guard versionWords(video_title).isSubset(of: versionWords("\(artist) \(title)")) else {
 		return nil
 	}
 	let is_live = /(?i)\blive\b/
