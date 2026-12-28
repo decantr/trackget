@@ -41,11 +41,10 @@ struct LibrarySong: Identifiable {
 
 	// Without an album, a split names it after the whole song, such as "Foreplay / Long Time", and numbers the parts 1/2 and 2/2
 	var whole_song: String? {
-		guard let album = tags["album"] else {
+		guard let album = tags["album"], isMedley([(true, title)], of: album) else {
 			return nil
 		}
-		let songs = songKeys(album)
-		return songs.count > 1 && songs.contains(matchKey(withoutVersionNotes(title))) ? album : nil
+		return album
 	}
 
 	func isMissing(_ key: String) -> Bool {
@@ -308,7 +307,6 @@ final class Library {
 
 	private func finish(_ song: LibrarySong, with tags: [String: String], new_cover: Bool) {
 		genres.remember(tags["genre"] ?? "")
-		selection.remove(song.id)
 		guard let index = songs.firstIndex(where: { $0.id == song.id }) else {
 			return
 		}
@@ -316,7 +314,11 @@ final class Library {
 		if new_cover {
 			songs[index].needs_cover = false
 		}
+		if !songs[index].has_details {
+			selection.remove(song.id)
+		}
 		if songs[index].missing.isEmpty {
+			selection.remove(song.id)
 			songs.remove(at: index)
 		}
 	}

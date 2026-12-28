@@ -308,6 +308,44 @@ struct GenreFileTests {
 		#expect(try await readAudioInfo(song).tags["genre"] == "Rock")
 	}
 
+	@Test func setGenreKeepsOtherGenresAndFoundDetails() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let pop = try await makeSong("a.mp3", tags: ["title=One", "artist=A", "genre=Pop"], in: folder)
+		let bare = try await makeSong("b.mp3", tags: ["title=Two", "artist=A"], in: folder)
+		_ = try await makeSong("c.mp3", tags: tags_without_genre, in: folder)
+		let library = Library(genres: emptyGenres())
+		await library.scan(folder)
+		let album = AppleAlbum(name: "Debut", artist: "A", release_date: "1976", track_number: "1/8", disc_count: 1, disc_number: "1/1")
+		for song in library.songs {
+			library.useAlbum(album, for: song)
+		}
+		library.selection = Set(library.songs.map(\.id))
+		library.genre = "Rock"
+		await library.setGenre()
+		#expect(try await readAudioInfo(pop).tags["genre"] == "Pop")
+		#expect(try await readAudioInfo(bare).tags["genre"] == "Rock")
+		#expect(library.songs.map(\.title) == ["One", "Two"])
+		#expect(library.selection == Set(library.songs.map(\.id)))
+
+		await library.applyDetails()
+		#expect(library.songs.isEmpty)
+		#expect(library.selection.isEmpty)
+	}
+
+	@Test func setGenreUnticksSongWithoutDetails() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		_ = try await makeSong("song.mp3", tags: ["title=One", "artist=A"], in: folder)
+		let library = Library(genres: emptyGenres())
+		await library.scan(folder)
+		library.selection = [library.songs[0].id]
+		library.genre = "Rock"
+		await library.setGenre()
+		#expect(library.songs.map(\.title) == ["One"])
+		#expect(library.selection.isEmpty)
+	}
+
 	@Test func libraryScansMoreThanOneBatch() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
