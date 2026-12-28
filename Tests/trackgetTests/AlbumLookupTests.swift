@@ -106,17 +106,33 @@ struct AlbumCoverTests {
 
 	@Test func findsTheAlbumOfTheSite() {
 		let albums = [album("Rumours (Deluxe Edition)"), album("Rumours"), album("Greatest Hits")]
-		#expect(matchingAlbum(named: "rumours (deluxe edition)", in: albums) == albums[0])
-		#expect(matchingAlbum(named: "Rumours (2004 Remaster)", in: albums) == albums[1])
-		#expect(matchingAlbum(named: "Tusk", in: albums) == nil)
+		#expect(matchingAlbum(named: "rumours (deluxe edition)", title: "Dreams", in: albums) == albums[0])
+		#expect(matchingAlbum(named: "Rumours (2004 Remaster)", title: "Dreams", in: albums) == albums[1])
+		#expect(matchingAlbum(named: "Tusk", title: "Dreams", in: albums) == nil)
 	}
 
 	@Test func keepsLiveAndStudioAlbumsApart() {
 		let deluxe = album("Rumours (Deluxe Edition)")
 		let live = album("Rumours (Live)")
-		#expect(matchingAlbum(named: "Rumours", in: [live, deluxe]) == deluxe)
-		#expect(matchingAlbum(named: "Rumours (Live in Boston)", in: [deluxe]) == nil)
-		#expect(matchingAlbum(named: "Rumours (Live in Boston)", in: [deluxe, live]) == live)
+		#expect(matchingAlbum(named: "Rumours", title: "Dreams", in: [live, deluxe]) == deluxe)
+		#expect(matchingAlbum(named: "Rumours", title: "Dreams", in: [live]) == nil)
+		#expect(matchingAlbum(named: "Rumours (Live in Boston)", title: "Dreams", in: [deluxe]) == nil)
+		#expect(matchingAlbum(named: "Rumours (Live in Boston)", title: "Dreams", in: [deluxe, live]) == live)
+	}
+
+	@Test(arguments: [
+		("Under A Blood Red Sky", "Sunday Bloody Sunday (Live)", "Under a Blood Red Sky (Live)"),
+		("Unplugged", "Layla (Acoustic Live)", "Unplugged (Live)"),
+		("One More Car, One More Rider", "Tears in Heaven (Live)", "One More Car, One More Rider (Live On Tour 2001)"),
+	])
+	func findsLiveAlbumFromTheSongTitle(name: String, title: String, expected: String) {
+		#expect(matchingAlbum(named: name, title: title, in: [album(expected)]) == album(expected))
+	}
+
+	@Test func prefersAlbumWithTheSameWords() {
+		let albums = [album("Rumours (Live)"), album("Rumours (Deluxe Edition)")]
+		#expect(matchingAlbum(named: "Rumours", title: "Dreams (Live)", in: albums) == albums[1])
+		#expect(matchingAlbum(named: "Rumours (Live)", title: "Dreams (Live)", in: [albums[1]]) == nil)
 	}
 
 	@Test func dropsCoverWhenTheAlbumChanges() {

@@ -70,9 +70,17 @@ func chooseAlbum(
 	return plainEdition(of: earliest.name, in: originals)
 }
 
-func matchingAlbum(named name: String, in albums: [AppleAlbum]) -> AppleAlbum? {
-	let same_recording = albums.filter { recordingWords($0.name) == recordingWords(name) }
-	return albums.first { matchKey($0.name) == matchKey(name) } ?? plainEdition(of: name, in: same_recording)
+// Apple adds "(Live)" to album names where the site often has it only in the song title
+func matchingAlbum(named name: String, title: String, in albums: [AppleAlbum]) -> AppleAlbum? {
+	let name_words = recordingWords(name)
+	let same_words = albums.filter { recordingWords($0.name) == name_words }
+	let words_from_title = albums.filter {
+		let words = recordingWords($0.name)
+		return words.isSuperset(of: name_words) && words.isSubset(of: name_words.union(recordingWords(title)))
+	}
+	return albums.first { matchKey($0.name) == matchKey(name) }
+		?? plainEdition(of: name, in: same_words)
+		?? plainEdition(of: name, in: words_from_title)
 }
 
 private func plainEdition(of name: String, in albums: [AppleAlbum]) -> AppleAlbum? {

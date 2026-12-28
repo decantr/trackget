@@ -286,7 +286,7 @@ final class Model {
 			let site_album = fields["album"] ?? ""
 			let found = site_album.isEmpty
 				? await self.findAlbum(track, video_title: fields["video_title"] ?? "")
-				: matchingAlbum(named: site_album, in: track.albums)
+				: matchingAlbum(named: site_album, title: guess.title, in: track.albums)
 			self.album_choices = track.albums
 			self.year = fields["year"] ?? ""
 			self.useAlbum(found, named: site_album.isEmpty ? nil : site_album)
