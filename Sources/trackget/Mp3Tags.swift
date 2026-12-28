@@ -3,11 +3,11 @@ import Foundation
 private let mp3_frames = [("album", "TALB"), ("album_artist", "TPE2"), ("genre", "TCON"), ("track", "TRCK"), ("disc", "TPOS")]
 
 // ffmpeg drops MP3 ratings and turns lyrics and comments into plain text tags, so this changes only the frames of the given tags
-func mp3WithTags(_ file: Data, tags: [String: String]) throws -> Data {
+func mp3WithTags(_ file: Data, tags: [String: String], cover: Data? = nil) throws -> Data {
 	let bytes = [UInt8](file)
 	let header_size = 10
 	guard bytes.starts(with: "ID3".utf8) else {
-		return Data(id3Tag(version: 3, frames: textFrames(tags, version: 3), at_least: 0)) + file
+		return Data(id3Tag(version: 3, frames: newFrames(tags, cover: cover, version: 3), at_least: 0)) + file
 	}
 	guard bytes.count > header_size, [3, 4].contains(bytes[3]), bytes[5] == 0 else {
 		throw ShellError(message: "Not changed, because this kind of ID3 tag is not supported")
@@ -22,6 +22,9 @@ func mp3WithTags(_ file: Data, tags: [String: String]) throws -> Data {
 	var replaced = Set(mp3_frames.filter { tags[$0.0] != nil }.map(\.1))
 	if tags["date"] != nil {
 		replaced.formUnion(["TYER", "TDAT", "TIME", "TDRC"])
+	}
+	if cover != nil {
+		replaced.insert("APIC")
 	}
 	var frames: [UInt8] = []
 	var position = header_size
@@ -41,7 +44,7 @@ func mp3WithTags(_ file: Data, tags: [String: String]) throws -> Data {
 	guard bytes[position..<tag_end].allSatisfy({ $0 == 0 }) else {
 		throw ShellError(message: "Not changed, because the ID3 tag is damaged")
 	}
-	return Data(id3Tag(version: version, frames: frames + textFrames(tags, version: version), at_least: old_size)) + file.dropFirst(tag_end)
+	return Data(id3Tag(version: version, frames: frames + newFrames(tags, cover: cover, version: version), at_least: old_size)) + file.dropFirst(tag_end)
 }
 
 private func id3Tag(version: UInt8, frames: [UInt8], at_least old_size: Int) -> [UInt8] {
@@ -50,18 +53,29 @@ private func id3Tag(version: UInt8, frames: [UInt8], at_least old_size: Int) -> 
 	return header + frames + [UInt8](repeating: 0, count: size - frames.count)
 }
 
-private func textFrames(_ tags: [String: String], version: UInt8) -> [UInt8] {
+private func newFrames(_ tags: [String: String], cover: Data?, version: UInt8) -> [UInt8] {
 	let year_frame = ("date", version == 4 ? "TDRC" : "TYER")
-	return (mp3_frames + [year_frame]).flatMap { key, id in
+	let text_frames = (mp3_frames + [year_frame]).flatMap { key, id in
 		tags[key].map { textFrame(id, $0, version: version) } ?? []
 	}
+	return text_frames + (cover.map { coverFrame($0, version: version) } ?? [])
+}
+
+private func coverFrame(_ picture: Data, version: UInt8) -> [UInt8] {
+	let empty_description: UInt8 = 0
+	let body: [UInt8] = [0] + Array(imageType(picture).utf8) + [0, UInt8(front_cover), empty_description] + picture
+	return frame("APIC", body, version: version)
 }
 
 private func textFrame(_ id: String, _ value: String, version: UInt8) -> [UInt8] {
 	let is_ascii = value.allSatisfy(\.isASCII)
 	let text: [UInt8] = is_ascii ? [0] + value.utf8 : [1, 0xFF, 0xFE] + value.utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }
-	let size = version == 4 ? sevenBitBytes(text.count) : withUnsafeBytes(of: UInt32(text.count).bigEndian, Array.init)
-	return Array(id.utf8) + size + [0, 0] + text
+	return frame(id, text, version: version)
+}
+
+private func frame(_ id: String, _ body: [UInt8], version: UInt8) -> [UInt8] {
+	let size = version == 4 ? sevenBitBytes(body.count) : withUnsafeBytes(of: UInt32(body.count).bigEndian, Array.init)
+	return Array(id.utf8) + size + [0, 0] + body
 }
 
 // ID3 sizes use seven bits per byte, so they never look like the start of audio

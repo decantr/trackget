@@ -42,6 +42,15 @@ struct Mp3TagsTests {
 		#expect(result == file(version: version, frames: kept + new, padding: padding))
 	}
 
+	@Test(arguments: [3, 4] as [UInt8])
+	func replacesCover(version: UInt8) throws {
+		let old = frame("APIC", [UInt8](repeating: 7, count: 60))
+		let picture = Data([0xFF, 0xD8, 9])
+		let result = try mp3WithTags(file(version: version, frames: old + kept, padding: 0), tags: [:], cover: picture)
+		let new = frame("APIC", [0] + "image/jpeg".utf8 + [0, 3, 0] + picture)
+		#expect(result == file(version: version, frames: kept + new, padding: old.count - new.count))
+	}
+
 	@Test func keepsLargeVersion3Frames() throws {
 		let cover = frame("APIC", [UInt8](repeating: 7, count: 200))
 		let result = try mp3WithTags(file(version: 3, frames: cover + kept, padding: 50), tags: ["genre": "Rock"])

@@ -93,6 +93,80 @@ struct GenreFileTests {
 		#expect(info.has_cover)
 	}
 
+	@Test(arguments: ["opus", "m4a", "mp3", "flac"])
+	func replacesVideoThumbnail(ext: String) async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let wide = folder.appendingPathComponent("wide.jpg")
+		let square = folder.appendingPathComponent("square.jpg")
+		try await runFfmpeg(["-f", "lavfi", "-i", "color=blue:s=160x90", "-frames:v", "1", "-update", "1", wide.path])
+		try await runFfmpeg(["-f", "lavfi", "-i", "color=green:s=80x80", "-frames:v", "1", "-update", "1", square.path])
+		let song = try await makeSong("song.\(ext)", in: folder)
+		#expect(try await !readAudioInfo(song).has_video_thumbnail)
+		try await setTags([:], cover: wide, of: song)
+		#expect(try await readAudioInfo(song).has_video_thumbnail)
+
+		let library = Library(genres: emptyGenres(), find_match: { _, artist in
+			let album = AppleAlbum(name: "Debut", artist: artist, release_date: "1976", track_number: "1/8", disc_count: 1, cover_url: square)
+			return AppleMatch(artist: artist, genre: "Rock", albums: [album])
+		}, fetch_cover: { try Data(contentsOf: $0) })
+		await library.scan(folder)
+		await library.findDetails()
+		#expect(library.songs[0].album_summary == "Debut, new cover, by Boston, 1976, track 1/8")
+		await library.applyDetails()
+		#expect(library.songs.isEmpty)
+		let info = try await readAudioInfo(song)
+		#expect(info.cover_count == 1)
+		#expect(info.cover_size == CGSize(width: 80, height: 80))
+		#expect(info.tags["title"] == "Old")
+		#expect(info.tags["album"] == "Debut")
+	}
+
+	@Test func keepsSongWhenTheCoverFails() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.mp3", in: folder)
+		let before = try Data(contentsOf: song)
+		let library = Library(genres: emptyGenres(), find_match: { _, _ in nil }, fetch_cover: { _ in Data("no picture".utf8) })
+		await library.scan(folder)
+		library.songs[0].needs_cover = true
+		library.useAlbum(
+			AppleAlbum(name: "Debut", artist: "A", release_date: "1976", track_number: "1", disc_count: 1, cover_url: folder),
+			for: library.songs[0]
+		)
+		await library.applyDetails()
+		#expect(library.status.contains("not a picture"))
+		#expect(try Data(contentsOf: song) == before)
+	}
+
+	@Test(arguments: [(0, false), (1, true), (2, false)])
+	func findsVideoThumbnail(cover_count: Int, expected: Bool) {
+		let info = AudioInfo(duration: 1, cover_count: cover_count, cover_size: CGSize(width: 160, height: 90), chapters: [], tags: [:])
+		#expect(info.has_video_thumbnail == expected)
+	}
+
+	@Test func listsThumbnailsOnlyWhenAsked() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.mp3", tags: tags_without_genre + ["genre=Rock"], in: folder)
+		let library = Library(genres: emptyGenres())
+		await library.scan(folder)
+		#expect(library.songs.isEmpty)
+
+		let wide = folder.appendingPathComponent("wide.jpg")
+		try await runFfmpeg(["-f", "lavfi", "-i", "color=blue:s=160x90", "-frames:v", "1", "-update", "1", wide.path])
+		try await setTags([:], cover: wide, of: song)
+		await library.scan(folder, replace_thumbnails: false)
+		#expect(library.songs.isEmpty)
+		await library.scan(folder)
+		#expect(library.songs.map(\.missing_text) == ["album cover"])
+
+		let bare = folder.appendingPathComponent("bare.mp3")
+		try await runFfmpeg(["-i", song.path, "-map", "0:a", "-c", "copy", bare.path])
+		await library.scan(folder, replace_thumbnails: false)
+		#expect(library.songs.map(\.url.lastPathComponent) == ["bare.mp3"])
+	}
+
 	@Test func refusesToJoinRepeatedGenres() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }

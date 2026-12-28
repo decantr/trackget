@@ -110,9 +110,14 @@ private func oggCoverFile(_ source: URL, cover: URL?) async throws -> URL? {
 	return metadata_file
 }
 
+let front_cover = 3
+
+func imageType(_ picture: Data) -> String {
+	picture.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? "image/png" : "image/jpeg"
+}
+
 func oggCoverMetadata(_ picture: Data) -> String {
-	let mime = picture.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? "image/png" : "image/jpeg"
-	let front_cover = 3
+	let mime = imageType(picture)
 	var block = Data()
 	func append(_ number: Int) {
 		withUnsafeBytes(of: UInt32(number).bigEndian) { block.append(contentsOf: $0) }
@@ -131,7 +136,7 @@ func oggCoverMetadata(_ picture: Data) -> String {
 }
 
 @MainActor
-func setTags(_ tags: [String: String], of file: URL) async throws {
+func setTags(_ tags: [String: String], cover: URL? = nil, of file: URL) async throws {
 	let file_manager = FileManager.default
 	let tags = tags.mapValues(trimmed)
 	let before = try await readAudioInfo(file)
@@ -140,13 +145,13 @@ func setTags(_ tags: [String: String], of file: URL) async throws {
 	let copy = temp_dir.appendingPathComponent(file.lastPathComponent)
 	let ext = file.pathExtension.lowercased()
 	if ext == "mp3" {
-		try mp3WithTags(Data(contentsOf: file), tags: tags).write(to: copy)
+		try mp3WithTags(Data(contentsOf: file), tags: tags, cover: cover.map { try Data(contentsOf: $0) }).write(to: copy)
 	} else {
 		let at_risk = tagsAtRisk(before.tags.filter { tags[$0.key] == nil })
 		guard at_risk.isEmpty else {
 			throw ShellError(message: "Not changed, because these tags could be damaged: \(at_risk.joined(separator: ", "))")
 		}
-		try await writeAudio(from: file, to: copy, tags: tags.map { ($0.key, $0.value) }, log: { _ in })
+		try await writeAudio(from: file, to: copy, tags: tags.map { ($0.key, $0.value) }, cover: cover, log: { _ in })
 	}
 
 	let after = try await readAudioInfo(copy)
@@ -178,11 +183,20 @@ func lostTags(before: [String: String], after: [String: String]) -> [String] {
 struct AudioInfo {
 	let duration: Double
 	let cover_count: Int
+	let cover_size: CGSize?
 	let chapters: [Chapter]
 	// Keys are lowercase, because flac and opus store tags in upper case
 	let tags: [String: String]
 
 	var has_cover: Bool { cover_count > 0 }
+
+	// Album covers are square and video thumbnails are wide; several pictures were chosen by hand, so they stay
+	var has_video_thumbnail: Bool {
+		guard cover_count == 1, let cover_size else {
+			return false
+		}
+		return abs(cover_size.width - cover_size.height) > cover_size.height * 0.1
+	}
 }
 
 @MainActor
@@ -194,6 +208,8 @@ func readAudioInfo(_ file: URL) async throws -> AudioInfo {
 		}
 		struct Stream: Decodable {
 			let codec_type: String?
+			let width: Double?
+			let height: Double?
 			let tags: [String: String]?
 		}
 		struct ProbeChapter: Decodable {
@@ -208,7 +224,7 @@ func readAudioInfo(_ file: URL) async throws -> AudioInfo {
 	var output = ""
 	let status = try await runProcess(
 		Tools.path("ffprobe"),
-		["-v", "error", "-show_chapters", "-show_entries", "format=duration:format_tags:stream=codec_type:stream_tags", "-of", "json", file.path]
+		["-v", "error", "-show_chapters", "-show_entries", "format=duration:format_tags:stream=codec_type,width,height:stream_tags", "-of", "json", file.path]
 	) { line in
 		output += line + "\n"
 	}
@@ -230,8 +246,12 @@ func readAudioInfo(_ file: URL) async throws -> AudioInfo {
 	let chapters = (probe.chapters ?? []).map { chapter in
 		Chapter(start_time: Double(chapter.start_time) ?? 0, end_time: Double(chapter.end_time) ?? 0, title: chapter.tags?["title"])
 	}
-	let cover_count = probe.streams?.count { $0.codec_type == "video" } ?? 0
-	return AudioInfo(duration: Double(probe.format.duration ?? "") ?? 0, cover_count: cover_count, chapters: chapters, tags: tags)
+	let covers = probe.streams?.filter { $0.codec_type == "video" } ?? []
+	var cover_size: CGSize?
+	if let width = covers.first?.width, let height = covers.first?.height, width > 0, height > 0 {
+		cover_size = CGSize(width: width, height: height)
+	}
+	return AudioInfo(duration: Double(probe.format.duration ?? "") ?? 0, cover_count: covers.count, cover_size: cover_size, chapters: chapters, tags: tags)
 }
 
 // Streams decoded samples through a small buffer, so a long file never sits in memory

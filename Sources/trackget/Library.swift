@@ -1,10 +1,11 @@
-import Foundation
+import AppKit
 import Observation
 
 struct LibrarySong: Identifiable {
 	let url: URL
 	let duration: Double
 	var tags: [String: String]
+	var needs_cover = false
 	var found_genre = ""
 	var album_choices: [AppleAlbum] = []
 	var chosen_album: AppleAlbum?
@@ -14,11 +15,14 @@ struct LibrarySong: Identifiable {
 	var title: String { tags["title"] ?? file_name }
 	var artist: String { tags["artist"] ?? "" }
 	var new_tags: [String: String] { newTags(for: self, genre: found_genre, album: chosen_album) }
+	var new_cover: URL? { needs_cover ? chosen_album?.cover_url : nil }
+	var has_details: Bool { !new_tags.isEmpty || new_cover != nil }
 	var new_genre: String { new_tags["genre"] ?? "" }
 	// Only what will be written, so a tag that stays is not shown
 	var album_summary: String {
 		[
 			new_tags["album"],
+			new_cover.map { _ in "new cover" },
 			new_tags["album_artist"].map { "by \($0)" },
 			new_tags["date"],
 			new_tags["track"].map { "track \($0)" },
@@ -31,7 +35,7 @@ struct LibrarySong: Identifiable {
 	var missing: [String] {
 		[("genre", "genre"), ("album", "album"), ("album_artist", "album artist"), ("date", "year"), ("track", "track")]
 			.filter { isMissing($0.0) }
-			.map(\.1)
+			.map(\.1) + (needs_cover ? ["album cover"] : [])
 	}
 	var missing_text: String { missing.joined(separator: ", ") }
 
@@ -68,6 +72,7 @@ final class Library {
 	var searching = false
 	let genres: GenreList
 	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
+	@ObservationIgnored private let fetch_cover: (URL) async throws -> Data
 	@ObservationIgnored private var limit: SearchLimit
 	@ObservationIgnored private var stop_requested = false
 
@@ -75,11 +80,13 @@ final class Library {
 	init(
 		genres: GenreList,
 		limit: SearchLimit = SearchLimit(count: 18, window: .seconds(60)),
-		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) }
+		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
+		fetch_cover: @escaping (URL) async throws -> Data = fetchData
 	) {
 		self.genres = genres
 		self.limit = limit
 		self.find_match = find_match
+		self.fetch_cover = fetch_cover
 	}
 
 	var selected_without_genre: [LibrarySong] {
@@ -89,11 +96,11 @@ final class Library {
 	var can_set_genre: Bool { !busy && !selected_without_genre.isEmpty && !trimmed(genre).isEmpty }
 
 	var selected_details: [LibrarySong] {
-		songs.filter { selection.contains($0.id) && !$0.new_tags.isEmpty }
+		songs.filter { selection.contains($0.id) && $0.has_details }
 	}
 
 	func findDetails() async {
-		let waiting = songs.filter { $0.new_tags.isEmpty && $0.album_choices.isEmpty }
+		let waiting = songs.filter { !$0.has_details && $0.album_choices.isEmpty }
 		guard !busy, !waiting.isEmpty else {
 			return
 		}
@@ -121,7 +128,7 @@ final class Library {
 				break
 			}
 		}
-		selection = Set(songs.filter { !$0.new_tags.isEmpty }.map(\.id))
+		selection = Set(songs.filter(\.has_details).map(\.id))
 		let undecided = songs.count(where: \.needs_album_choice)
 		status = "Found details for \(selection.count) of \(songs.count) songs"
 			+ (undecided > 0 ? ", choose an album for \(undecided)" : "")
@@ -159,10 +166,10 @@ final class Library {
 			return
 		}
 		songs[index].chosen_album = album
-		if songs[index].new_tags.isEmpty {
-			selection.remove(song.id)
-		} else {
+		if songs[index].has_details {
 			selection.insert(song.id)
+		} else {
+			selection.remove(song.id)
 		}
 	}
 
@@ -171,7 +178,7 @@ final class Library {
 		status = "Stopping…"
 	}
 
-	func scan(_ folder: URL) async {
+	func scan(_ folder: URL, replace_thumbnails: Bool = true) async {
 		busy = true
 		progress = nil
 		songs = []
@@ -206,7 +213,8 @@ final class Library {
 					continue
 				}
 				genres.remember(info.tags["genre"] ?? "")
-				let song = LibrarySong(url: file, duration: info.duration, tags: info.tags)
+				let needs_cover = !info.has_cover || (replace_thumbnails && info.has_video_thumbnail)
+				let song = LibrarySong(url: file, duration: info.duration, tags: info.tags, needs_cover: needs_cover)
 				if !song.missing.isEmpty {
 					songs.append(song)
 				}
@@ -214,7 +222,7 @@ final class Library {
 			progress = Double(start + batch.count) / Double(files.count)
 			status = "Checked \(start + batch.count) of \(files.count) songs"
 		}
-		status = "\(songs.count) of \(files.count - unreadable) songs have missing tags"
+		status = "\(songs.count) of \(files.count - unreadable) songs have missing tags or covers"
 			+ (unreadable > 0 ? ", \(unreadable) could not be read" : "")
 	}
 
@@ -223,7 +231,7 @@ final class Library {
 			return
 		}
 		genre = genres.matched(genre)
-		await tag(selected_without_genre.map { ($0, ["genre": genre]) })
+		await tag(selected_without_genre.map { ($0, ["genre": genre], nil) })
 	}
 
 	func applyDetails() async {
@@ -234,20 +242,22 @@ final class Library {
 			var tags = song.new_tags
 			// A genre learned since the search can have another spelling
 			tags["genre"] = tags["genre"].map(genres.matched)
-			return (song, tags)
+			return (song, tags, song.new_cover)
 		})
 	}
 
-	private func tag(_ chosen: [(LibrarySong, [String: String])]) async {
+	private func tag(_ chosen: [(LibrarySong, [String: String], URL?)]) async {
 		busy = true
 		var tagged = 0
 		var failure: String?
-		for (number, (song, tags)) in chosen.enumerated() {
+		for (number, (song, tags, cover_url)) in chosen.enumerated() {
 			status = "Tagging \(number + 1) of \(chosen.count)…"
 			progress = Double(number) / Double(chosen.count)
 			do {
-				try await setTags(tags, of: song.url)
-				finish(song, with: tags)
+				let cover = try await saveCover(cover_url)
+				defer { cover.map { try? FileManager.default.removeItem(at: $0) } }
+				try await setTags(tags, cover: cover, of: song.url)
+				finish(song, with: tags, new_cover: cover != nil)
 				tagged += 1
 			} catch {
 				failure = "\(song.url.lastPathComponent): \(error.localizedDescription)"
@@ -258,13 +268,29 @@ final class Library {
 		busy = false
 	}
 
-	private func finish(_ song: LibrarySong, with tags: [String: String]) {
+	private func saveCover(_ url: URL?) async throws -> URL? {
+		guard let url else {
+			return nil
+		}
+		let picture = try await fetch_cover(url)
+		guard NSImage(data: picture) != nil else {
+			throw ShellError(message: "Not changed, because the album cover is not a picture")
+		}
+		let file = FileManager.default.temporaryDirectory.appendingPathComponent("trackget-cover-\(UUID().uuidString).jpg")
+		try picture.write(to: file)
+		return file
+	}
+
+	private func finish(_ song: LibrarySong, with tags: [String: String], new_cover: Bool) {
 		genres.remember(tags["genre"] ?? "")
 		selection.remove(song.id)
 		guard let index = songs.firstIndex(where: { $0.id == song.id }) else {
 			return
 		}
 		songs[index].tags.merge(tags) { $1 }
+		if new_cover {
+			songs[index].needs_cover = false
+		}
 		if songs[index].missing.isEmpty {
 			songs.remove(at: index)
 		}

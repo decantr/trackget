@@ -43,8 +43,9 @@ Click the album under Genre to choose another one.
 
 ## Library
 
-The Library tab finds songs that miss a genre, album, album artist, year or
-track number, and searches Apple's catalogue for them. It shows what it found
+The Library tab finds songs that miss a genre, album, album artist, year, track
+number or cover, and searches Apple's catalogue for them. It also replaces wide
+video thumbnails with the square album cover, unless you turn that off. It shows what it found
 and writes it only when you apply it. Click the album details to choose another
 album. It never replaces a tag that a song already has. Apple allows about 20 searches a minute, so a large folder takes a
 while.

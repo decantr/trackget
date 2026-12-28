@@ -4,6 +4,7 @@ struct LibraryView: View {
 	@Bindable var library: Library
 	@AppStorage("output_folder") private var output_folder = defaultFolder().path
 	@AppStorage("library_folder") private var library_folder = ""
+	@AppStorage("replace_thumbnails") private var replace_thumbnails = true
 
 	private var folder: String { library_folder.isEmpty ? output_folder : library_folder }
 
@@ -14,9 +15,11 @@ struct LibraryView: View {
 					.lineLimit(1)
 					.truncationMode(.head)
 				Spacer()
+				Toggle("Replace video thumbnails", isOn: $replace_thumbnails)
+					.help("Also lists songs with a wide cover, so an album cover can replace it. Search again after a change.")
 				Button("Choose…", action: chooseFolder)
 				Button("Find Songs with Missing Tags") {
-					Task { await library.scan(URL(fileURLWithPath: folder)) }
+					Task { await library.scan(URL(fileURLWithPath: folder), replace_thumbnails: replace_thumbnails) }
 				}
 			}
 			.padding()

@@ -26,6 +26,15 @@ struct NewTagsTests {
 		#expect(newTags(for: song(tags), genre: "Rock", album: rumours) == ["album_artist": "Fleetwood Mac", "disc": "1/1"])
 	}
 
+	@Test func offersOnlyTheCover() {
+		var complete = song(all)
+		complete.chosen_album = AppleAlbum(name: "Rumours", artist: "A", release_date: "1977", track_number: "2", disc_count: 1, cover_url: URL(fileURLWithPath: "/cover.jpg"))
+		#expect(!complete.has_details)
+		complete.needs_cover = true
+		#expect(complete.has_details)
+		#expect(complete.album_summary == "new cover")
+	}
+
 	@Test func skipsDiscOfAnotherEdition() {
 		#expect(newTags(for: song(["track": "9/20"]), genre: "", album: rumours)["disc"] == nil)
 	}
