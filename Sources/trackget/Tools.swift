@@ -44,8 +44,8 @@ enum Tools {
 		Tool(
 			name: "deno",
 			executable: "deno",
-			url: URL(string: "https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip")!,
-			sha256: nil,
+			url: URL(string: "https://github.com/denoland/deno/releases/download/v2.9.10/deno-aarch64-apple-darwin.zip")!,
+			sha256: "ca251cc3a3e5372d6e3e45fe897f618b85b810996d23397d5c07c2581e7d0b85",
 			folder: false
 		),
 	]
