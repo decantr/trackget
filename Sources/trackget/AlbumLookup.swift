@@ -129,6 +129,6 @@ private func isCollection(_ album: AppleAlbum, artist: String) -> Bool {
 		|| matchKey(album.artist) != matchKey(artist)
 }
 
-func isSameAlbum(_ name: String, _ other: String) -> Bool {
+private func isSameAlbum(_ name: String, _ other: String) -> Bool {
 	matchKey(withoutVersionNotes(name)) == matchKey(withoutVersionNotes(other))
 }

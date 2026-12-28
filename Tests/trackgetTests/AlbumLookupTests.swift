@@ -3,10 +3,10 @@ import Testing
 @testable import trackget
 
 struct AlbumChoicesTests {
-	private func song(_ artist: String, _ track: String, album: String = "Rumours", by album_artist: String? = nil) -> AppleSong {
+	private func song(_ artist: String, _ track: String, album: String = "Rumours", by album_artist: String? = nil, discs: Int = 1) -> AppleSong {
 		AppleSong(
 			artistName: artist, trackName: track, primaryGenreName: "Rock", collectionName: album,
-			collectionArtistName: album_artist, releaseDate: "1977-02-04T08:00:00Z", trackNumber: 2, trackCount: 11, discCount: 1,
+			collectionArtistName: album_artist, releaseDate: "1977-02-04T08:00:00Z", trackNumber: 2, trackCount: 11, discCount: discs,
 			artworkUrl100: "https://a.example/cover.jpg/100x100bb.jpg"
 		)
 	}
@@ -18,6 +18,12 @@ struct AlbumChoicesTests {
 			AppleAlbum(name: "Rumours", artist: "Fleetwood Mac", release_date: "1977-02-04", track_number: "2/11", disc_count: 1, cover_url: cover_url),
 		])
 		#expect(albums.first?.year == "1977")
+	}
+
+	@Test func readsAlbumArtistAndDiscs() {
+		let album = albumChoices(from: [song("A", "Dreams", by: "Various Artists", discs: 4)], title: "Dreams", artist: "A").first
+		#expect(album?.artist == "Various Artists")
+		#expect(album?.disc_count == 4)
 	}
 
 	@Test(arguments: ["Dreams (Remix)", "Dreams of You"])
@@ -109,8 +115,25 @@ struct AlbumCoverTests {
 		let model = Model(genres: GenreList(defaults: nil))
 		model.useAlbum(album("Rumours"))
 		#expect(model.cover_url == album("Rumours").cover_url)
-		model.album = "Tusk"
+		model.album = "Rumours (Live)"
 		#expect(model.cover_url == nil)
+	}
+
+	@Test func keepsCoverForTheAlbumNameOfTheSite() {
+		let model = Model(genres: GenreList(defaults: nil))
+		model.useAlbum(album("Rumours"), named: "Rumours (2004 Remaster)")
+		#expect(model.album == "Rumours (2004 Remaster)")
+		#expect(model.cover_url == album("Rumours").cover_url)
+	}
+
+	@Test func forgetsAlbumsForNewURL() {
+		let model = Model(genres: GenreList(defaults: nil))
+		model.album_choices = [album("Rumours")]
+		model.useAlbum(album("Rumours"))
+		model.saved_file = URL(fileURLWithPath: "/song.mp3")
+		model.url = "https://a.example"
+		#expect(model.album_choices.isEmpty)
+		#expect(model.apple_album == nil)
 	}
 
 	@Test func fillsAndClearsAlbumDetails() {
@@ -120,7 +143,7 @@ struct AlbumCoverTests {
 		#expect([model.album, model.album_artist, model.track_number, model.year] == ["Rumours", "A", "1/9", "1977"])
 		model.useAlbum(nil)
 		#expect([model.album, model.album_artist, model.track_number, model.year] == ["", "", "", "1977"])
-		#expect(model.cover_url == nil)
+		#expect(model.apple_album == nil)
 	}
 }
 
@@ -128,6 +151,7 @@ struct OriginalVersionTests {
 	@Test(arguments: [
 		("Miles Davis - So What (Live Video)", "So What", false),
 		("Layla unplugged", "Layla", false),
+		("Hurt (Jane cover)", "Hurt", false),
 		("Layla (Acoustic)", "Layla (Acoustic)", false),
 		("Miles Davis - So What (Official Video)", "So What", true),
 		("Live and Let Die", "Live and Let Die", true),

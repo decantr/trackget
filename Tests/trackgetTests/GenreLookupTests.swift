@@ -65,6 +65,13 @@ struct PickMatchTests {
 		#expect(pickMatch(from: guests, title: "Get Lucky", artist: "daft punk")?.artist == "Daft Punk")
 	}
 
+	@Test func listsAlbums() {
+		var long_time = song("Boston", "Long Time", "Rock")
+		long_time.collectionName = "Boston"
+		long_time.releaseDate = "1976-08-25"
+		#expect(pickMatch(from: [long_time], title: "Long Time", artist: "Boston")?.albums.map(\.name) == ["Boston"])
+	}
+
 	@Test func removesSlash() {
 		#expect(pickMatch(from: [song("Nas", "N.Y. State of Mind", "Hip-Hop/Rap")], title: "NY State of Mind", artist: "Nas")?.genre == "Hip-Hop & Rap")
 	}

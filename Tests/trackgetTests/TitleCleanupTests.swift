@@ -17,10 +17,11 @@ struct ResolveTrackTests {
 	}
 
 	@Test func usesModelResultThatAppleKnows() async throws {
+		let album = AppleAlbum(name: "American IV", artist: "Johnny Cash", release_date: "2002-11-05", track_number: "2/15", disc_count: 1)
 		let track = try await resolveTrack(guess, find_match: { title, artist in
-			title == "Hurt" && artist == "johnny cash" ? AppleMatch(artist: "Johnny Cash", genre: "Country") : nil
+			title == "Hurt" && artist == "johnny cash" ? AppleMatch(artist: "Johnny Cash", genre: "Country", albums: [album]) : nil
 		}) { named }
-		#expect(track == ResolvedTrack(guess: TrackGuess(artist: "Johnny Cash", title: "Hurt"), genre: "Country"))
+		#expect(track == ResolvedTrack(guess: TrackGuess(artist: "Johnny Cash", title: "Hurt"), genre: "Country", albums: [album]))
 	}
 
 	@Test func keepsRulesResultWhenNothingMatches() async throws {

@@ -47,6 +47,7 @@ final class Model {
 	var chapter_count = 0
 	var apple_album: AppleAlbum?
 	var album_choices: [AppleAlbum] = []
+	private var cover_album = ""
 
 	var busy = false
 	var progress: Double?
@@ -72,7 +73,7 @@ final class Model {
 
 	// Another album name typed by hand makes Apple's cover wrong
 	var cover_url: URL? {
-		guard let apple_album, isSameAlbum(apple_album.name, album) else {
+		guard let apple_album, trimmed(album) == cover_album else {
 			return nil
 		}
 		return apple_album.cover_url
@@ -128,9 +129,10 @@ final class Model {
 		parts.removeAll { $0.id == id }
 	}
 
-	func useAlbum(_ choice: AppleAlbum?) {
+	func useAlbum(_ choice: AppleAlbum?, named name: String? = nil) {
 		apple_album = choice
-		album = choice?.name ?? ""
+		album = name ?? choice?.name ?? ""
+		cover_album = album
 		album_artist = choice?.artist ?? ""
 		track_number = choice?.track_number ?? ""
 		year = choice?.year ?? year
@@ -291,9 +293,8 @@ final class Model {
 				: matchingAlbum(named: site_album, in: track.albums)
 			self.album_choices = track.albums
 			self.year = fields["year"] ?? ""
-			self.useAlbum(found)
+			self.useAlbum(found, named: site_album.isEmpty ? nil : site_album)
 			if !site_album.isEmpty {
-				self.album = site_album
 				self.year = fields["year"] ?? ""
 			}
 			self.genre = self.genres.matched(track.genre ?? fields["genre"] ?? "")
