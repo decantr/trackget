@@ -48,7 +48,12 @@ struct GenreListTests {
 	}
 }
 
-struct LostTagsTests {
+struct TagCheckTests {
+	@Test func findsTagsAtRisk() {
+		#expect(tagsAtRisk(["title": "A", "artists": "B; C", "encoder": "x", "genre": "Pop"]).isEmpty)
+		#expect(tagsAtRisk(["title": "A", "artist": "B;C", "comment": "D"]) == ["artist", "comment"])
+	}
+
 	@Test func reportsMissingAndChangedTags() {
 		let before = ["title": "A", "artist": "B", "mood": "C", "encoder": "x"]
 		#expect(lostTags(before: before, after: ["title": "A", "artist": "Z", "genre": "Rock"]) == ["artist", "mood"])
@@ -62,13 +67,15 @@ struct GenreFileTests {
 	func setsGenreAndKeepsTheRest(ext: String) async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
-		let song = try await makeSong("song.\(ext)", in: folder)
+		let tags = ["title=Old", "artist=Boston", "ARTISTS=Boston; Guest", "album=Debut", "album_artist=Boston", "date=1976", "track=1/8"]
+		let song = try await makeSong("song.\(ext)", tags: tags, in: folder)
+		let before = try await readAudioInfo(song).tags
 		try await setGenre("Rock", of: song)
 		try await setGenre("Jazz", of: song)
 		let info = try await readAudioInfo(song)
 		#expect(info.tags["genre"] == "Jazz")
 		#expect(info.tags["title"] == "Old")
-		#expect(info.tags["artist"] == "Boston")
+		#expect(lostTags(before: before, after: info.tags).isEmpty)
 		#expect(info.has_cover)
 		#expect(abs(info.duration - 5) < 0.2)
 	}
@@ -78,7 +85,7 @@ struct GenreFileTests {
 		defer { try? FileManager.default.removeItem(at: folder) }
 		let plain = try await makeSong("plain.m4a", in: folder)
 		let song = folder.appendingPathComponent("song.m4a")
-		// ffmpeg writes custom m4a tags only with this flag, so the copy in setGenre loses the mood
+		// ffmpeg writes custom m4a tags only with this flag
 		try await runFfmpeg(["-i", plain.path, "-map", "0:a", "-c", "copy", "-movflags", "use_metadata_tags", "-metadata", "mood=Calm", song.path])
 		#expect(try await readAudioInfo(song).tags["mood"] == "Calm")
 
@@ -88,7 +95,7 @@ struct GenreFileTests {
 		#expect(try Data(contentsOf: song) == before)
 	}
 
-	@Test(arguments: ["flac", "opus"])
+	@Test(arguments: ["flac", "opus", "m4a"])
 	func refusesToJoinRepeatedTags(ext: String) async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }

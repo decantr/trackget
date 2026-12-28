@@ -119,6 +119,10 @@ func setGenre(_ genre: String, of file: URL) async throws {
 	if ext == "mp3" {
 		try mp3WithGenre(Data(contentsOf: file), genre: genre).write(to: copy)
 	} else {
+		let at_risk = tagsAtRisk(before.tags)
+		guard at_risk.isEmpty else {
+			throw ShellError(message: "Not changed, because these tags could be damaged: \(at_risk.joined(separator: ", "))")
+		}
 		try await writeAudio(from: file, to: copy, tags: [("genre", genre)], log: { _ in })
 	}
 
@@ -126,10 +130,6 @@ func setGenre(_ genre: String, of file: URL) async throws {
 	var lost = lostTags(before: before.tags, after: after.tags)
 	if after.cover_count < before.cover_count {
 		lost.append("cover art")
-	}
-	// ffmpeg joins repeated Vorbis tags with a bare semicolon, which makes two artists one
-	if ["flac", "opus", "ogg", "oga"].contains(ext) {
-		lost += before.tags.filter { $0.value.contains(/;(?! )/) }.keys.sorted().map { "separate \($0) values" }
 	}
 	if after.tags["genre"] != genre {
 		lost.append("genre")
@@ -143,9 +143,16 @@ func setGenre(_ genre: String, of file: URL) async throws {
 	_ = try file_manager.replaceItemAt(file, withItemAt: copy)
 }
 
+private let technical_tags: Set = ["encoder", "major_brand", "minor_version", "compatible_brands", "handler_name", "vendor_id", "language", "creation_time", "genre"]
+private let trackget_tags: Set = ["title", "artist", "artists", "album", "album_artist", "date", "track"]
+
+// ffmpeg renames or drops some other tags without a sign, and joins repeated ones with a bare semicolon
+func tagsAtRisk(_ tags: [String: String]) -> [String] {
+	tags.filter { !technical_tags.contains($0.key) && (!trackget_tags.contains($0.key) || $0.value.contains(/;(?! )/)) }.keys.sorted()
+}
+
 func lostTags(before: [String: String], after: [String: String]) -> [String] {
-	let technical: Set = ["encoder", "major_brand", "minor_version", "compatible_brands", "handler_name", "vendor_id", "language", "creation_time", "genre"]
-	return before.filter { !technical.contains($0.key) && $0.value != after[$0.key] }.keys.sorted()
+	before.filter { !technical_tags.contains($0.key) && $0.value != after[$0.key] }.keys.sorted()
 }
 
 struct AudioInfo {
