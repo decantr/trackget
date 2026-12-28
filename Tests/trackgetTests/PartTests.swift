@@ -78,6 +78,14 @@ struct PartTests {
 		#expect(model.part_tracks == ["1/11", ""])
 		model.track_number = "5"
 		#expect(model.part_tracks == ["5", "5"])
+
+		model.useAlbum(AppleAlbum(name: "Live", artist: "A", release_date: "1979", track_number: "", disc_count: 1))
+		#expect(model.part_tracks == ["", ""])
+		model.useAlbum(nil)
+		#expect(model.part_tracks == ["1/2", "2/2"])
+		model.useAlbum(AppleAlbum(name: "Live", artist: "A", release_date: "1979", track_number: "", disc_count: 1))
+		model.title = "Full Album"
+		#expect(model.part_tracks == ["1/2", "2/2"])
 	}
 
 	@Test func guessesPartFromNumberedChapter() {

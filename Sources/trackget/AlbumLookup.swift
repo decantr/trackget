@@ -60,7 +60,7 @@ func albumChoices(from songs: [AppleSong], title: String, artist: String) -> [Ap
 			cover_url: song.artworkUrl100.flatMap { URL(string: $0.replacingOccurrences(of: "100x100", with: "1200x1200")) },
 			is_same_recording: matchKey(withoutCredits(song.trackName)) == wanted_title && !hasVersionNote(song.trackName),
 			seconds: song.trackTimeMillis.map { Double($0) / 1000 },
-			part_tracks: is_part && recordingWords(song.trackName).isSubset(of: title_words) ? Dictionary(uniqueKeysWithValues: keys.map { ($0, number) }) : [:]
+			part_tracks: is_part && !is_other_track && recordingWords(song.trackName).isSubset(of: title_words) ? Dictionary(uniqueKeysWithValues: keys.map { ($0, number) }) : [:]
 		)
 	}
 	var choices: [AppleAlbum] = []

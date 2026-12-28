@@ -66,6 +66,11 @@ struct AlbumChoicesTests {
 		#expect(["Rock You", "Champions"].map(albums[0].track) == ["1/11", "2/11"])
 		#expect(["Rock You", "Champions"].map(albums[1].track) == ["4/11", ""])
 
+		let live = albumChoices(from: separate, title: "Rock You / Champions (Live)", artist: "A")
+		#expect(["Rock You", "Champions"].map(live[0].track) == ["9/11", ""])
+		let studio_only = albumChoices(from: [separate[1], separate[2]], title: "Rock You / Champions (Live)", artist: "A")
+		#expect(studio_only[0].part_tracks.isEmpty)
+
 		let one_track = albumChoices(from: [numbered(title, 3), numbered("Champions", 7, album: "Hits")], title: title, artist: "A")
 		#expect(["Rock You", "Champions"].map(one_track[0].track) == ["3/11", "3/11"])
 	}
