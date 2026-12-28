@@ -102,6 +102,9 @@ final class Model {
 	var parts_album: String { trimmed(album).isEmpty ? trimmed(title) : trimmed(album) }
 	var parts_album_artist: String { trimmed(album_artist).isEmpty ? trimmed(artist) : trimmed(album_artist) }
 
+	private var part_names: [(included: Bool, title: String)] { parts.map { ($0.include, $0.title) } }
+	var part_tracks: [String] { partTracks(part_names, of: title, track: track_number) }
+
 	func setSplit(_ is_on: Bool) {
 		split_parts = is_on
 		guard is_on, parts.isEmpty else {
@@ -396,7 +399,7 @@ final class Model {
 			}
 			status = "Saving part \(number + 1) of \(included.count)…"
 			let target = uniqueFile(in: folder, name: "\(trimmed(part.artist)) - \(trimmed(part.title))", ext: source.pathExtension)
-			let tags = partTags(part, number: number + 1, of: included.count, ext: target.pathExtension)
+			let tags = partTags(part, track: part_tracks[index], ext: target.pathExtension)
 			try await writeAudio(from: source, to: target, tags: tags, cover: cover, range: (start, end), log: appendLog)
 			saved_file = target
 			saved += 1
@@ -418,7 +421,7 @@ final class Model {
 		]
 	}
 
-	private func partTags(_ part: Part, number: Int, of count: Int, ext: String) -> [(String, String)] {
+	func partTags(_ part: Part, track: String, ext: String) -> [(String, String)] {
 		[
 			("title", part.title),
 			("artist", part.artist),
@@ -427,7 +430,8 @@ final class Model {
 			("album_artist", parts_album_artist),
 			("date", year),
 			("genre", genre),
-			("track", part.track.isEmpty ? "\(number)/\(count)" : part.track),
+			("track", part.track.isEmpty ? track : part.track),
+			("disc", isMedley(part_names, of: title) ? disc_number : ""),
 		]
 	}
 

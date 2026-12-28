@@ -108,7 +108,7 @@ struct DownloadView: View {
 							.monospacedDigit()
 							.frame(width: 64)
 							.foregroundStyle(part.start == nil ? .red : .primary)
-						TextField("Track", text: $part.track, prompt: Text(defaultTrackNumbers(model.parts.map(\.include))[index]))
+						TextField("Track", text: $part.track, prompt: Text(model.part_tracks[index]))
 							.labelsHidden()
 							.monospacedDigit()
 							.frame(width: 44)

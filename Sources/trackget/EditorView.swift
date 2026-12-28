@@ -150,7 +150,7 @@ struct EditorView: View {
 						.monospacedDigit()
 						.foregroundStyle(.secondary)
 						.frame(width: 96, alignment: .leading)
-					TextField("Track", text: partBinding(part.id).track, prompt: Text(defaultTrackNumbers(editor.parts.map(\.include))[index]))
+					TextField("Track", text: partBinding(part.id).track, prompt: Text(editor.part_tracks[index]))
 						.labelsHidden()
 						.monospacedDigit()
 						.frame(width: 44)

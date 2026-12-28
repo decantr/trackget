@@ -63,6 +63,7 @@ final class Editor {
 
 	// Split parts belong to the release that Title and Artist name
 	var parts_album: String { album.isEmpty ? title : album }
+	var part_tracks: [String] { partTracks(parts.map { ($0.include, $0.title) }, of: title, track: track_number) }
 	var parts_album_artist: String { album_artist.isEmpty ? artist : album_artist }
 
 	var can_save: Bool {
@@ -358,7 +359,7 @@ final class Editor {
 				let target = uniqueFile(in: folder, name: name, ext: ext)
 				let end = points[index + 1] < duration - 0.01 ? points[index + 1] : nil
 				let range: (Double, Double?)? = points[index] > 0 || end != nil ? (points[index], end) : nil
-				try await writeAudio(from: file, to: target, tags: tags(for: part, number: number + 1, of: included.count, ext: ext), range: range, log: { _ in })
+				try await writeAudio(from: file, to: target, tags: tags(for: part, track: part_tracks[index], ext: ext), range: range, log: { _ in })
 				saved_file = target
 			}
 			genres.remember(genre)
@@ -369,7 +370,7 @@ final class Editor {
 		busy = false
 	}
 
-	private func tags(for part: EditPart, number: Int, of count: Int, ext: String) -> [(String, String)] {
+	private func tags(for part: EditPart, track: String, ext: String) -> [(String, String)] {
 		guard is_split else {
 			return [("title", title), ("artist", artist), ("album", album), ("album_artist", album_artist), ("genre", genre), ("track", track_number)]
 		}
@@ -379,7 +380,7 @@ final class Editor {
 			("album", parts_album),
 			("album_artist", parts_album_artist),
 			("genre", genre),
-			("track", part.track.isEmpty ? "\(number)/\(count)" : part.track),
+			("track", part.track.isEmpty ? track : part.track),
 		]
 		// The source's ARTISTS lists every artist in the whole file, which is wrong for one part
 		if ext != "m4a" {

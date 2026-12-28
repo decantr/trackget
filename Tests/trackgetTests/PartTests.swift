@@ -41,6 +41,32 @@ struct PartTests {
 		#expect(defaultTrackNumbers([false]) == [""])
 	}
 
+	@Test func givesMedleyPartsTheTrackOfTheAlbum() {
+		let parts = [(included: true, title: "Foreplay"), (included: true, title: "Long Time")]
+		#expect(partTracks(parts, of: "Foreplay / Long Time", track: "3/8") == ["3/8", "3/8"])
+		#expect(partTracks([parts[0], (false, "Other")], of: "Foreplay / Long Time", track: "3/8") == ["3/8", ""])
+		#expect(partTracks(parts, of: "Foreplay / Long Time", track: "") == ["1/2", "2/2"])
+		#expect(partTracks(parts, of: "Boston (Full Album)", track: "3/8") == ["1/2", "2/2"])
+		#expect(partTracks(parts + [(true, "Smokin'")], of: "Foreplay / Long Time", track: "3/8") == ["1/3", "2/3", "3/3"])
+	}
+
+	@MainActor
+	@Test func writesTrackAndDiscOfMedleyParts() {
+		let model = Model(genres: GenreList(defaults: nil))
+		model.title = "Foreplay / Long Time"
+		model.disc_number = "1/1"
+		model.setSplit(true)
+		func tags(_ key: String) -> String? {
+			model.partTags(model.parts[1], track: "3/8", ext: "mp3").first { $0.0 == key }?.1
+		}
+		#expect(tags("track") == "3/8")
+		#expect(tags("disc") == "1/1")
+		model.parts[1].title = "Smokin'"
+		model.parts[1].track = "7"
+		#expect(tags("track") == "7")
+		#expect(tags("disc") == "")
+	}
+
 	@Test func guessesPartFromNumberedChapter() {
 		#expect(guessPart(chapterTitle: "2. Be My Baby", artist: "Eddie Money") == TrackGuess(artist: "Eddie Money", title: "Be My Baby"))
 		#expect(guessPart(chapterTitle: "Ronnie Spector - Be My Baby", artist: "Eddie Money") == TrackGuess(artist: "Ronnie Spector", title: "Be My Baby"))
