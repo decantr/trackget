@@ -73,10 +73,15 @@ func chooseAlbum(
 // Apple adds "(Live)" to album names where the site often has it only in the song title
 func matchingAlbum(named name: String, title: String, in albums: [AppleAlbum]) -> AppleAlbum? {
 	let name_words = recordingWords(name)
+	let title_words = recordingWords(title)
+	let live_words: Set = title_words.contains("live") ? ["acoustic", "unplugged", "concert", "session"] : []
 	let same_words = albums.filter { recordingWords($0.name) == name_words }
 	let words_from_title = albums.filter {
 		let words = recordingWords($0.name)
-		return words.isSuperset(of: name_words) && words.isSubset(of: name_words.union(recordingWords(title)))
+		let added = words.subtracting(name_words)
+		return words.isSuperset(of: name_words)
+			&& !added.isDisjoint(with: title_words)
+			&& added.isSubset(of: title_words.union(live_words))
 	}
 	return albums.first { matchKey($0.name) == matchKey(name) }
 		?? plainEdition(of: name, in: same_words)

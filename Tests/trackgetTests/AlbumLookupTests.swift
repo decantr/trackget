@@ -124,9 +124,22 @@ struct AlbumCoverTests {
 		("Under A Blood Red Sky", "Sunday Bloody Sunday (Live)", "Under a Blood Red Sky (Live)"),
 		("Unplugged", "Layla (Acoustic Live)", "Unplugged (Live)"),
 		("One More Car, One More Rider", "Tears in Heaven (Live)", "One More Car, One More Rider (Live On Tour 2001)"),
+		("MTV Unplugged In New York", "Come As You Are (Live)", "MTV Unplugged In New York (Live Acoustic)"),
 	])
 	func findsLiveAlbumFromTheSongTitle(name: String, title: String, expected: String) {
 		#expect(matchingAlbum(named: name, title: title, in: [album(expected)]) == album(expected))
+	}
+
+	@Test(arguments: [
+		("Rumours", "Dreams", "Rumours (Live Acoustic)"),
+		("Rumours", "Dreams (Live)", "Rumours (Acoustic)"),
+		("Rumours", "Dreams (Live)", "Rumours (Live Remix)"),
+		("Rumours", "Dreams (Acoustic)", "Rumours (Live Acoustic)"),
+		("Rumours", "Dreams (Acoustic)", "Rumours (Acoustic Session)"),
+		("Rumours (Live)", "Dreams (Acoustic)", "Rumours (Acoustic)"),
+	])
+	func refusesAlbumOfAnotherRecording(name: String, title: String, other: String) {
+		#expect(matchingAlbum(named: name, title: title, in: [album(other)]) == nil)
 	}
 
 	@Test func prefersAlbumWithTheSameWords() {
