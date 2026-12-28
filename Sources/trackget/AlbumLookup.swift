@@ -71,7 +71,8 @@ func chooseAlbum(
 }
 
 func matchingAlbum(named name: String, in albums: [AppleAlbum]) -> AppleAlbum? {
-	albums.first { matchKey($0.name) == matchKey(name) } ?? plainEdition(of: name, in: albums)
+	let same_recording = albums.filter { recordingWords($0.name) == recordingWords(name) }
+	return albums.first { matchKey($0.name) == matchKey(name) } ?? plainEdition(of: name, in: same_recording)
 }
 
 private func plainEdition(of name: String, in albums: [AppleAlbum]) -> AppleAlbum? {

@@ -111,6 +111,14 @@ struct AlbumCoverTests {
 		#expect(matchingAlbum(named: "Tusk", in: albums) == nil)
 	}
 
+	@Test func keepsLiveAndStudioAlbumsApart() {
+		let deluxe = album("Rumours (Deluxe Edition)")
+		let live = album("Rumours (Live)")
+		#expect(matchingAlbum(named: "Rumours", in: [live, deluxe]) == deluxe)
+		#expect(matchingAlbum(named: "Rumours (Live in Boston)", in: [deluxe]) == nil)
+		#expect(matchingAlbum(named: "Rumours (Live in Boston)", in: [deluxe, live]) == live)
+	}
+
 	@Test func dropsCoverWhenTheAlbumChanges() {
 		let model = Model(genres: GenreList(defaults: nil))
 		model.useAlbum(album("Rumours"))
