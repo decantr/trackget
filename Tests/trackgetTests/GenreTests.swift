@@ -155,7 +155,9 @@ struct GenreFileTests {
 		let one = try await makeSong("one.mp3", tags: ["title=One", "artist=Boston"], in: folder)
 		let two = try await makeSong("two.mp3", tags: ["title=Two", "artist=Boston"], in: folder)
 		let three = try await makeSong("three.mp3", tags: ["title=Three", "artist=Boston"], in: folder)
-		let library = Library(genres: emptyGenres(), request_gap: .zero) { title, _ in title == "One" ? "Rock" : "Jazz" }
+		let library = Library(genres: emptyGenres(), request_gap: .zero) { title, artist in
+			artist == "Boston" ? (title == "One" ? "Rock" : "Jazz") : nil
+		}
 		await library.scan(folder)
 		await library.suggestGenres()
 		library.selection.remove(try #require(library.songs.first { $0.title == "Three" }).id)
@@ -180,6 +182,18 @@ struct GenreFileTests {
 		#expect(library.songs.map(\.url.lastPathComponent) == ["a-refused.flac"])
 		#expect(library.status.contains("a-refused.flac"))
 		#expect(try await readAudioInfo(song).tags["genre"] == "Rock")
+	}
+
+	@Test func libraryScansMoreThanOneBatch() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("0.mp3", in: folder)
+		for number in 1...8 {
+			try FileManager.default.copyItem(at: song, to: folder.appendingPathComponent("\(number).mp3"))
+		}
+		let library = Library(genres: emptyGenres())
+		await library.scan(folder)
+		#expect(library.songs.count == 9)
 	}
 
 	@Test func libraryFindsAndTagsSongs() async throws {

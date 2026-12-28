@@ -84,6 +84,9 @@ struct LibrarySuggestionTests {
 		#expect(library.songs.map(\.suggested_genre) == ["Rock", "", "Rock"])
 		#expect(library.selection == Set([library.songs[0].id, library.songs[2].id]))
 		#expect(!library.busy)
+
+		library.selection = Set(library.songs.map(\.id))
+		#expect(library.selected_suggestions.map(\.title) == ["One", "Three"])
 	}
 
 	@Test func suggestsKnownSpelling() async {
