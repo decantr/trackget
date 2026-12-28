@@ -32,11 +32,17 @@ func defaultTrackNumbers(_ included: [Bool]) -> [String] {
 }
 
 // An album counts a medley as one track, so its parts share the album's track number
-func partTracks(_ parts: [(included: Bool, title: String)], of song: String, track: String) -> [String] {
-	guard !trimmed(track).isEmpty, isMedley(parts, of: song) else {
+func partTracks(_ parts: [(included: Bool, title: String)], of song: String, track: String, album: AppleAlbum? = nil) -> [String] {
+	let has_separate_tracks = album?.part_tracks.isEmpty == false
+	guard !trimmed(track).isEmpty || has_separate_tracks, isMedley(parts, of: song) else {
 		return defaultTrackNumbers(parts.map(\.included))
 	}
-	return parts.map { $0.included ? trimmed(track) : "" }
+	return parts.map { part in
+		guard part.included else {
+			return ""
+		}
+		return trimmed(track).isEmpty ? album?.track(ofPart: part.title) ?? "" : trimmed(track)
+	}
 }
 
 func isMedley(_ parts: [(included: Bool, title: String)], of song: String) -> Bool {

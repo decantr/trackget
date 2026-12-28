@@ -27,11 +27,23 @@ struct NewTagsTests {
 	}
 
 	@Test func replacesAlbumNamedAfterTheWholeSong() {
-		let split = song(all.merging(["title": "Long Time", "album": "Foreplay / Long Time", "track": "1/2"]) { $1 })
+		let split = song(all.merging(["title": "Long Time", "album": "Foreplay / Long Time", "track": "1/2", "disc": "2/2"]) { $1 })
 		#expect(split.missing == ["album", "album artist", "year", "track"])
 		#expect(newTags(for: split, genre: "Pop", album: rumours) == all.filter { $0.key != "genre" })
 		#expect(song(all.merging(["title": "Rumours"]) { $1 }).missing.isEmpty)
 		#expect(song(all.merging(["title": "Long Time", "album": "One / Two"]) { $1 }).missing.isEmpty)
+	}
+
+	@Test func clearsNumbersOfOldSplitWhenTheAlbumHasNone() {
+		let album = AppleAlbum(name: "Rumours", artist: "Fleetwood Mac", release_date: "1977", track_number: "", disc_count: 1)
+		var split = song(all.merging(["title": "Long Time", "album": "Foreplay / Long Time", "track": "2/2", "disc": ""]) { $1 })
+		#expect(newTags(for: split, genre: "", album: album) == ["album": "Rumours", "album_artist": "Fleetwood Mac", "date": "1977", "track": ""])
+		#expect(newTags(for: split, genre: "", album: nil).isEmpty)
+		var separate = album
+		separate.part_tracks = ["longtime": "4/11"]
+		#expect(newTags(for: split, genre: "", album: separate)["track"] == "4/11")
+		split.chosen_album = album
+		#expect(split.album_summary == "Rumours, by Fleetwood Mac, 1977, no track number")
 	}
 
 	@Test func offersOnlyTheCover() {
@@ -148,11 +160,28 @@ struct LibrarySearchTests {
 		}
 		await library.findDetails()
 		#expect(genres(library) == ["Rock", "", ""])
+		#expect(library.selection == [library.songs[0].id])
 
 		await library.findDetails()
 		#expect(genres(library) == ["Rock", "Rock", "Rock"])
 		#expect(searched == ["One", "Two", "Three"])
 		#expect(library.selection == Set(library.songs.map(\.id)))
+	}
+
+	@Test func keepsUnsearchedSongsTickedAfterStop() async {
+		var searched: [String] = []
+		var library: Library!
+		library = self.library { title, _ in
+			searched.append(title)
+			library.stopSearching()
+			return nil
+		}
+		library.selection = [library.songs[0].id, library.songs[2].id]
+		await library.findDetails()
+		#expect(library.selection == [library.songs[2].id])
+		#expect(library.status.contains("0 of 2"))
+		await library.findDetails()
+		#expect(searched == ["One", "Three"])
 	}
 
 	@Test func stopsWhileItWaitsForTheLimit() async {

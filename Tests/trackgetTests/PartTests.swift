@@ -69,6 +69,17 @@ struct PartTests {
 		#expect(tags("disc") == "")
 	}
 
+	@MainActor
+	@Test func numbersPartsThatAreSeparateTracks() {
+		let model = Model(genres: GenreList(defaults: nil))
+		model.title = "Rock You / Champions"
+		model.setSplit(true)
+		model.useAlbum(AppleAlbum(name: "A", artist: "A", release_date: "1977", track_number: "", disc_count: 1, part_tracks: ["rockyou": "1/11"]))
+		#expect(model.part_tracks == ["1/11", ""])
+		model.track_number = "5"
+		#expect(model.part_tracks == ["5", "5"])
+	}
+
 	@Test func guessesPartFromNumberedChapter() {
 		#expect(guessPart(chapterTitle: "2. Be My Baby", artist: "Eddie Money") == TrackGuess(artist: "Eddie Money", title: "Be My Baby"))
 		#expect(guessPart(chapterTitle: "Ronnie Spector - Be My Baby", artist: "Eddie Money") == TrackGuess(artist: "Ronnie Spector", title: "Be My Baby"))

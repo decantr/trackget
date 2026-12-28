@@ -103,7 +103,7 @@ final class Model {
 	var parts_album_artist: String { trimmed(album_artist).isEmpty ? trimmed(artist) : trimmed(album_artist) }
 
 	private var part_names: [(included: Bool, title: String)] { parts.map { ($0.include, $0.title) } }
-	var part_tracks: [String] { partTracks(part_names, of: title, track: track_number) }
+	var part_tracks: [String] { partTracks(part_names, of: title, track: track_number, album: apple_album) }
 
 	func setSplit(_ is_on: Bool) {
 		split_parts = is_on

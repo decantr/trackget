@@ -56,7 +56,7 @@ private func id3Tag(version: UInt8, frames: [UInt8], at_least old_size: Int) -> 
 private func newFrames(_ tags: [String: String], cover: Data?, version: UInt8) -> [UInt8] {
 	let year_frame = ("date", version == 4 ? "TDRC" : "TYER")
 	let text_frames = (mp3_frames + [year_frame]).flatMap { key, id in
-		tags[key].map { textFrame(id, $0, version: version) } ?? []
+		tags[key].map { $0.isEmpty ? [] : textFrame(id, $0, version: version) } ?? []
 	}
 	return text_frames + (cover.map { coverFrame($0, version: version) } ?? [])
 }

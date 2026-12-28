@@ -313,7 +313,7 @@ struct GenreFileTests {
 		defer { try? FileManager.default.removeItem(at: folder) }
 		let pop = try await makeSong("a.mp3", tags: ["title=One", "artist=A", "genre=Pop"], in: folder)
 		let bare = try await makeSong("b.mp3", tags: ["title=Two", "artist=A"], in: folder)
-		_ = try await makeSong("c.mp3", tags: tags_without_genre, in: folder)
+		let complete = try await makeSong("c.mp3", tags: tags_without_genre, in: folder)
 		let library = Library(genres: emptyGenres())
 		await library.scan(folder)
 		let album = AppleAlbum(name: "Debut", artist: "A", release_date: "1976", track_number: "1/8", disc_count: 1, disc_number: "1/1")
@@ -325,11 +325,31 @@ struct GenreFileTests {
 		await library.setGenre()
 		#expect(try await readAudioInfo(pop).tags["genre"] == "Pop")
 		#expect(try await readAudioInfo(bare).tags["genre"] == "Rock")
-		#expect(library.songs.map(\.title) == ["One", "Two"])
+		#expect(library.songs.count == 3)
 		#expect(library.selection == Set(library.songs.map(\.id)))
 
 		await library.applyDetails()
 		#expect(library.songs.isEmpty)
+		#expect(library.selection.isEmpty)
+		#expect(try await readAudioInfo(complete).tags["disc"] == "1/1")
+	}
+
+	@Test(arguments: ["mp3", "m4a", "opus", "flac"], ["3/8", ""])
+	func repairsOldSplit(ext: String, track: String) async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let part = try await makeSong("part.\(ext)", tags: ["title=Long Time", "artist=Boston", "genre=Rock"], in: folder)
+		try await setTags(["album": "Foreplay / Long Time", "album_artist": "Boston", "date": "2017", "track": "2/2", "disc": "2/2"], of: part)
+		let disc = track.isEmpty ? "" : "1/1"
+		let album = AppleAlbum(name: "Boston", artist: "Boston", release_date: "1976", track_number: track, disc_count: 1, disc_number: disc)
+		let library = Library(genres: emptyGenres())
+		await library.scan(folder)
+		library.useAlbum(album, for: try #require(library.songs.first))
+		await library.applyDetails()
+		#expect(library.status == "Tagged 1 of 1 songs")
+		let tags = try await readAudioInfo(part).tags
+		#expect(["title", "genre", "album", "date", "track", "disc"].map { tags[$0] ?? "" } == ["Long Time", "Rock", "Boston", "1976", track, disc])
+		#expect(library.songs.map(\.missing_text) == (track.isEmpty ? ["track"] : []))
 		#expect(library.selection.isEmpty)
 	}
 

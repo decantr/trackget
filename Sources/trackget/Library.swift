@@ -25,8 +25,8 @@ struct LibrarySong: Identifiable {
 			new_cover.map { _ in "new cover" },
 			new_tags["album_artist"].map { "by \($0)" },
 			new_tags["date"],
-			new_tags["track"].map { "track \($0)" },
-			new_tags["disc"].map { "disc \($0)" },
+			new_tags["track"].map { $0.isEmpty ? "no track number" : "track \($0)" },
+			new_tags["disc"].flatMap { $0.isEmpty ? nil : "disc \($0)" },
 		].compactMap(\.self).joined(separator: ", ")
 	}
 	var needs_album_choice: Bool { isMissing("album") && chosen_album == nil && !album_choices.isEmpty }
@@ -62,7 +62,7 @@ func newTags(for song: LibrarySong, genre: String, album: AppleAlbum?) -> [Strin
 	if let album {
 		found.merge([
 			"album": album.name, "album_artist": album.artist, "date": album.year,
-			"track": album.track_number, "disc": album.disc_number,
+			"track": album.track(ofPart: song.title), "disc": album.disc_number,
 		]) { $1 }
 		// Another track or disc number means another edition
 		if !song.isMissing("track"), leadingNumber(song.tags["track"]) != leadingNumber(album.track_number) {
@@ -72,7 +72,11 @@ func newTags(for song: LibrarySong, genre: String, album: AppleAlbum?) -> [Strin
 			found["track"] = nil
 		}
 	}
-	return found.filter { !$0.value.isEmpty && song.isMissing($0.key) }
+	return found.filter { key, value in
+		// The numbers of an old split are wrong on the real album, even when the right ones are unknown
+		let clears_old_value = !trimmed(song.tags[key] ?? "").isEmpty
+		return song.isMissing(key) && (!value.isEmpty || clears_old_value)
+	}
 }
 
 @MainActor
@@ -129,7 +133,9 @@ final class Library {
 		busy = true
 		searching = true
 		stop_requested = false
-		let searched = selection.union(waiting.map(\.id))
+		let chosen = selection
+		var unsearched = Set(waiting.map(\.id))
+		let searched = chosen.union(unsearched)
 		selection = []
 		var failure: String?
 		for (checked, song) in waiting.enumerated() {
@@ -146,6 +152,7 @@ final class Library {
 					songs[index].album_choices = song.isMissing("album") ? match.albums : editions(of: song.tags["album"] ?? "", in: match.albums)
 					songs[index].chosen_album = await findAlbum(for: song, in: match.albums)
 				}
+				unsearched.remove(song.id)
 			} catch {
 				failure = error.localizedDescription
 				break
@@ -154,6 +161,7 @@ final class Library {
 		selection = Set(songs.filter { $0.has_details && searched.contains($0.id) }.map(\.id))
 		let undecided = songs.count(where: \.needs_album_choice)
 		let found = waiting.count { selection.contains($0.id) }
+		selection.formUnion(unsearched.intersection(chosen))
 		status = "Found details for \(found) of \(waiting.count) songs"
 			+ (undecided > 0 ? ", choose an album for \(undecided)" : "")
 			+ (failure.map { ". Stopped: \($0)" } ?? "")
@@ -314,11 +322,11 @@ final class Library {
 		if new_cover {
 			songs[index].needs_cover = false
 		}
-		if !songs[index].has_details {
-			selection.remove(song.id)
+		guard !songs[index].has_details else {
+			return
 		}
+		selection.remove(song.id)
 		if songs[index].missing.isEmpty {
-			selection.remove(song.id)
 			songs.remove(at: index)
 		}
 	}

@@ -57,6 +57,12 @@ struct Mp3TagsTests {
 		#expect(result == file(version: 3, frames: cover + kept + frame("TCON", [0] + "Rock".utf8), padding: 35))
 	}
 
+	@Test func removesFrameOfEmptyTag() throws {
+		let track = frame("TRCK", [0] + "2/2".utf8)
+		let result = try mp3WithTags(file(version: 3, frames: track + kept, padding: 0), tags: ["track": ""])
+		#expect(result == file(version: 3, frames: kept, padding: track.count))
+	}
+
 	@Test func growsTagWithoutRoom() throws {
 		let result = try mp3WithTags(file(version: 3, frames: kept, padding: 0), tags: ["genre": "Rock"])
 		#expect(result == file(version: 3, frames: kept + frame("TCON", [0] + "Rock".utf8), padding: 1024))

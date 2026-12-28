@@ -177,7 +177,7 @@ func tagsAtRisk(_ tags: [String: String]) -> [String] {
 }
 
 func lostTags(before: [String: String], after: [String: String]) -> [String] {
-	before.filter { !technical_tags.contains($0.key) && $0.value != after[$0.key] }.keys.sorted()
+	before.filter { !technical_tags.contains($0.key) && $0.value != after[$0.key] ?? "" }.keys.sorted()
 }
 
 struct AudioInfo {

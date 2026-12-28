@@ -51,6 +51,30 @@ struct AlbumChoicesTests {
 		#expect(found.map(\.disc_number) == [expected.isEmpty ? "" : "1/1"])
 	}
 
+	@Test func numbersPartsThatAreSeparateTracks() {
+		func numbered(_ track: String, _ number: Int, album: String = "Rumours") -> AppleSong {
+			var result = song("A", track, album: album)
+			result.trackNumber = number
+			return result
+		}
+		let title = "Rock You / Champions"
+		let separate = [numbered("Rock You (Live)", 9), numbered("Rock You", 1), numbered("Champions", 2), numbered("Rock You", 4, album: "Hits")]
+		let albums = albumChoices(from: separate, title: title, artist: "A")
+		#expect(albums.map(\.name) == ["Rumours", "Hits"])
+		#expect(albums.map(\.track_number) == ["", ""])
+		#expect(albums.map(\.disc_number) == ["", ""])
+		#expect(["Rock You", "Champions"].map(albums[0].track) == ["1/11", "2/11"])
+		#expect(["Rock You", "Champions"].map(albums[1].track) == ["4/11", ""])
+
+		let one_track = albumChoices(from: [numbered(title, 3), numbered("Champions", 7, album: "Hits")], title: title, artist: "A")
+		#expect(["Rock You", "Champions"].map(one_track[0].track) == ["3/11", "3/11"])
+	}
+
+	@Test func keepsNumberOfMedleyUnderItsFirstSong() {
+		let albums = albumChoices(from: [song("A", "Take Me Home")], title: "Take Me Home / Be My Baby", artist: "A")
+		#expect(albums.map(\.track_number) == ["2/11"])
+	}
+
 	@Test func prefersTheTrackOfTheSameRecording() {
 		var live = song("A", "Dreams (Live)")
 		live.trackNumber = 5

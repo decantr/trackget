@@ -11,6 +11,8 @@ struct AppleAlbum: Equatable, Identifiable {
 	var cover_url: URL?
 	var is_same_recording = true
 	var seconds: Double?
+	// Filled only when the album lists the songs of a medley as separate tracks
+	var part_tracks: [String: String] = [:]
 
 	var id: String { name }
 
@@ -19,6 +21,10 @@ struct AppleAlbum: Equatable, Identifiable {
 	}
 
 	var year: String { String(release_date.prefix(4)) }
+
+	func track(ofPart title: String) -> String {
+		part_tracks.isEmpty ? track_number : part_tracks[matchKey(withoutVersionNotes(title))] ?? ""
+	}
 }
 
 // Other recordings of the song are only for the user to choose, such as the album of a concert
@@ -26,32 +32,48 @@ func albumChoices(from songs: [AppleSong], title: String, artist: String) -> [Ap
 	let wanted_title = matchKey(withoutCredits(title))
 	let wanted_artist = matchKey(artist)
 	let title_words = recordingWords(title)
-	let albums = songs.compactMap { song -> AppleAlbum? in
+	let title_keys = songKeys(title)
+	let found = songs.filter { song in
+		[song.artistName, splitArtists(song.artistName).first ?? ""].contains { matchKey($0) == wanted_artist }
+			&& isRemix(song.trackName) == isRemix(title)
+			&& !songKeys(song.trackName).isDisjoint(with: title_keys)
+	}
+	// Apple can list a medley under its first song only, so one song alone does not mean separate tracks
+	let separate_keys = Set(found.map { songKeys($0.trackName).intersection(title_keys) }.filter { $0.count == 1 && title_keys.count > 1 })
+	let albums = found.compactMap { song -> AppleAlbum? in
 		let main_artist = splitArtists(song.artistName).first ?? ""
-		guard
-			let name = song.collectionName, let date = song.releaseDate,
-			[song.artistName, main_artist].contains(where: { matchKey($0) == wanted_artist }),
-			isRemix(song.trackName) == isRemix(title),
-			!songKeys(song.trackName).isDisjoint(with: songKeys(title))
-		else {
+		guard let name = song.collectionName, let date = song.releaseDate else {
 			return nil
 		}
+		let keys = songKeys(song.trackName).intersection(title_keys)
+		let is_part = separate_keys.count > 1 && separate_keys.contains(keys)
+		let number = numberWithTotal(song.trackNumber, song.trackCount)
 		// The studio track of a deluxe album has another number than its live version
 		let is_other_track = !title_words.isSubset(of: recordingWords("\(song.trackName) \(name)"))
 		return AppleAlbum(
 			name: name,
 			artist: song.collectionArtistName ?? (matchKey(song.artistName) == wanted_artist ? song.artistName : main_artist),
 			release_date: String(date.prefix(10)),
-			track_number: is_other_track ? "" : numberWithTotal(song.trackNumber, song.trackCount),
+			track_number: is_other_track || is_part ? "" : number,
 			disc_count: song.discCount ?? 1,
-			disc_number: is_other_track ? "" : numberWithTotal(song.discNumber, song.discCount),
+			disc_number: is_other_track || is_part ? "" : numberWithTotal(song.discNumber, song.discCount),
 			cover_url: song.artworkUrl100.flatMap { URL(string: $0.replacingOccurrences(of: "100x100", with: "1200x1200")) },
 			is_same_recording: matchKey(withoutCredits(song.trackName)) == wanted_title && !hasVersionNote(song.trackName),
-			seconds: song.trackTimeMillis.map { Double($0) / 1000 }
+			seconds: song.trackTimeMillis.map { Double($0) / 1000 },
+			part_tracks: is_part && recordingWords(song.trackName).isSubset(of: title_words) ? Dictionary(uniqueKeysWithValues: keys.map { ($0, number) }) : [:]
 		)
 	}
-	var names: Set<String> = []
-	return albums.sorted { sortKey($0) < sortKey($1) }.filter { names.insert($0.name).inserted }
+	var choices: [AppleAlbum] = []
+	for album in albums.sorted(by: { sortKey($0) < sortKey($1) }) {
+		if let index = choices.firstIndex(where: { $0.name == album.name }) {
+			if choices[index].track_number.isEmpty {
+				choices[index].part_tracks.merge(album.part_tracks) { first, _ in first }
+			}
+		} else {
+			choices.append(album)
+		}
+	}
+	return choices
 }
 
 private func numberWithTotal(_ number: Int?, _ total: Int?) -> String {
