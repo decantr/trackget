@@ -99,14 +99,22 @@ final class Library {
 		songs.filter { selection.contains($0.id) && $0.has_details }
 	}
 
-	func findDetails() async {
+	// The selected songs, or all songs when the selection has nothing left to search
+	var songs_to_search: [LibrarySong] {
 		let waiting = songs.filter { !$0.has_details && $0.album_choices.isEmpty }
+		let selected = waiting.filter { selection.contains($0.id) }
+		return selected.isEmpty ? waiting : selected
+	}
+
+	func findDetails() async {
+		let waiting = songs_to_search
 		guard !busy, !waiting.isEmpty else {
 			return
 		}
 		busy = true
 		searching = true
 		stop_requested = false
+		let searched = selection.union(waiting.map(\.id))
 		selection = []
 		var failure: String?
 		for (checked, song) in waiting.enumerated() {
@@ -128,9 +136,10 @@ final class Library {
 				break
 			}
 		}
-		selection = Set(songs.filter(\.has_details).map(\.id))
+		selection = Set(songs.filter { $0.has_details && searched.contains($0.id) }.map(\.id))
 		let undecided = songs.count(where: \.needs_album_choice)
-		status = "Found details for \(selection.count) of \(songs.count) songs"
+		let found = waiting.count { selection.contains($0.id) }
+		status = "Found details for \(found) of \(waiting.count) songs"
 			+ (undecided > 0 ? ", choose an album for \(undecided)" : "")
 			+ (failure.map { ". Stopped: \($0)" } ?? "")
 		progress = nil

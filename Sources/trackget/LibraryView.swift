@@ -6,6 +6,7 @@ struct LibraryView: View {
 	@AppStorage("library_folder") private var library_folder = ""
 	@AppStorage("replace_thumbnails") private var replace_thumbnails = true
 
+	private var all_selected: Bool { library.selection.count == library.songs.count }
 	private var folder: String { library_folder.isEmpty ? output_folder : library_folder }
 
 	var body: some View {
@@ -29,11 +30,17 @@ struct LibraryView: View {
 				ContentUnavailableView("No songs to tag", systemImage: "music.note.list", description: Text("Songs with missing tags are listed here after a search."))
 					.frame(maxWidth: .infinity, maxHeight: .infinity)
 			} else {
-				Table(library.songs, selection: $library.selection) {
+				Table(library.songs) {
+					TableColumn("") { song in
+						Toggle("Select \(song.title)", isOn: isSelected(song))
+							.toggleStyle(.checkbox)
+							.labelsHidden()
+					}
+					.width(18)
 					TableColumn("Title") { song in
 						Text(song.title).help(song.url.lastPathComponent)
 					}
-					.width(min: 100, ideal: 170)
+					.width(min: 100, ideal: 150)
 					TableColumn("Artist", value: \.artist)
 						.width(min: 80, ideal: 110)
 					TableColumn("Missing") { song in
@@ -51,9 +58,12 @@ struct LibraryView: View {
 				HStack {
 					GenreField(genre: $library.genre, genres: library.genres)
 						.textFieldStyle(.roundedBorder)
-					Button("Find Details") { Task { await library.findDetails() } }
-						.help("Searches Apple's music catalogue by title and artist. It never replaces a tag that a song already has.")
-					Button("Select All") { library.selection = Set(library.songs.map(\.id)) }
+					Button("Find Details (\(library.songs_to_search.count))") { Task { await library.findDetails() } }
+						.disabled(library.songs_to_search.isEmpty)
+						.help("Searches Apple's music catalogue for the selected songs, or for all songs if none is selected")
+					Button(all_selected ? "Select None" : "Select All") {
+						library.selection = all_selected ? [] : Set(library.songs.map(\.id))
+					}
 				}
 				.padding([.horizontal, .top])
 				.disabled(library.busy)
@@ -89,6 +99,18 @@ struct LibraryView: View {
 			.disabled(!library.can_set_genre)
 		}
 		.padding()
+	}
+
+	private func isSelected(_ song: LibrarySong) -> Binding<Bool> {
+		Binding {
+			library.selection.contains(song.id)
+		} set: { is_on in
+			if is_on {
+				library.selection.insert(song.id)
+			} else {
+				library.selection.remove(song.id)
+			}
+		}
 	}
 
 	private func chooseFolder() {

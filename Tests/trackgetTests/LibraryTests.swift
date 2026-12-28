@@ -191,6 +191,25 @@ struct LibrarySearchTests {
 		#expect(searches == 2)
 	}
 
+	@Test func searchesOnlySelectedSongs() async {
+		var searched: [String] = []
+		let library = library { title, _ in
+			searched.append(title)
+			return rock
+		}
+		library.selection = [library.songs[1].id]
+		await library.findDetails()
+		#expect(searched == ["Two"])
+		#expect(library.status.contains("1 of 1"))
+		#expect(library.selection == [library.songs[1].id])
+
+		library.selection = []
+		await library.findDetails()
+		#expect(searched == ["Two", "One", "Three"])
+		#expect(library.selection == [library.songs[0].id, library.songs[2].id])
+		#expect(library.songs_to_search.isEmpty)
+	}
+
 	@Test func setsGenreOnlyWhereItIsMissing() {
 		let library = library { _, _ in nil }
 		library.songs[1].tags["genre"] = "Jazz"
