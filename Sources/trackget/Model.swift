@@ -265,8 +265,12 @@ final class Model {
 			self.title = guess.title
 			self.artist = guess.artist
 			self.artists = guess.artists.joined(separator: "; ")
-			self.album = fields["album"] ?? ""
-			self.year = fields["year"] ?? ""
+			let site_album = fields["album"] ?? ""
+			let apple_album = site_album.isEmpty ? await self.findAlbum(track, video_title: fields["video_title"] ?? "") : nil
+			self.album = apple_album?.name ?? site_album
+			self.album_artist = apple_album?.artist ?? ""
+			self.track_number = apple_album?.track_number ?? ""
+			self.year = apple_album?.year ?? fields["year"] ?? ""
 			self.genre = self.genres.matched(track.genre ?? fields["genre"] ?? "")
 			let chapters = decodeChapters(fields["chapters"] ?? "")
 			self.chapter_count = chapters.count
@@ -288,7 +292,8 @@ final class Model {
 		let guess = metadata ?? guessTrack(videoTitle: video_title, uploader: uploader)
 		do {
 			if metadata != nil {
-				return ResolvedTrack(guess: guess, genre: try await appleMatch(title: guess.title, artist: guess.artist)?.genre)
+				let match = try await appleMatch(title: guess.title, artist: guess.artist)
+				return ResolvedTrack(guess: guess, genre: match?.genre, albums: match?.albums ?? [])
 			}
 			return try await resolveTrack(guess, find_match: appleMatch) {
 				try await modelGuess(videoTitle: video_title, uploader: uploader)
@@ -296,6 +301,21 @@ final class Model {
 		} catch {
 			appendLog("!! Song search failed: \(error.localizedDescription)")
 			return ResolvedTrack(guess: guess)
+		}
+	}
+
+	private func findAlbum(_ track: ResolvedTrack, video_title: String) async -> AppleAlbum? {
+		let guess = track.guess
+		guard isOriginalVersion(videoTitle: video_title, title: guess.title, artist: guess.artist) else {
+			return nil
+		}
+		do {
+			return try await chooseAlbum(from: track.albums, artist: guess.artist) {
+				try await modelAlbum(from: track.albums, title: guess.title, artist: guess.artist)
+			}
+		} catch {
+			appendLog("!! Album search failed: \(error.localizedDescription)")
+			return nil
 		}
 	}
 

@@ -1,0 +1,110 @@
+import Foundation
+import FoundationModels
+
+struct AppleAlbum: Equatable {
+	let name: String
+	let artist: String
+	let release_date: String
+	let track_number: String
+	let disc_count: Int
+
+	var year: String { String(release_date.prefix(4)) }
+}
+
+func albumChoices(from songs: [AppleSong], title: String, artist: String) -> [AppleAlbum] {
+	let wanted_title = matchKey(withoutCredits(title))
+	let wanted_artist = matchKey(artist)
+	return songs.compactMap { song in
+		let main_artist = splitArtists(song.artistName).first ?? ""
+		guard
+			let name = song.collectionName, let date = song.releaseDate,
+			[song.artistName, main_artist].contains(where: { matchKey($0) == wanted_artist }),
+			matchKey(withoutCredits(song.trackName)) == wanted_title,
+			!hasVersionNote(song.trackName)
+		else {
+			return nil
+		}
+		return AppleAlbum(
+			name: name,
+			artist: song.collectionArtistName ?? (matchKey(song.artistName) == wanted_artist ? song.artistName : main_artist),
+			release_date: String(date.prefix(10)),
+			track_number: [song.trackNumber, song.trackCount].compactMap { $0.map(String.init) }.joined(separator: "/"),
+			disc_count: song.discCount ?? 1
+		)
+	}
+}
+
+// An empty album is easier to notice than a wrong one, so the rules and the model must agree
+@MainActor
+func chooseAlbum(
+	from albums: [AppleAlbum],
+	artist: String,
+	ask_model: () async throws -> AppleAlbum?
+) async throws -> AppleAlbum? {
+	let originals = albums.filter { !isCollection($0, artist: artist) }
+	guard let earliest = originals.min(by: { ($0.disc_count > 1 ? 1 : 0, $0.release_date) < ($1.disc_count > 1 ? 1 : 0, $1.release_date) }) else {
+		return nil
+	}
+	let editions = originals.filter { albumKey($0) == albumKey(earliest) }
+	if albums.contains(where: { albumKey($0) != albumKey(earliest) }) {
+		guard let choice = try await ask_model(), albumKey(choice) == albumKey(earliest) else {
+			return nil
+		}
+	}
+	return editions.min { $0.name.count < $1.name.count }
+}
+
+@Generable
+private struct AlbumChoice {
+	@Guide(description: "The number of the chosen album in the list")
+	var number: Int
+}
+
+func modelAlbum(from albums: [AppleAlbum], title: String, artist: String) async throws -> AppleAlbum? {
+	guard SystemLanguageModel.default.isAvailable else {
+		return nil
+	}
+	let choices = Array(albums.prefix(20))
+	let list = choices.enumerated().map { index, album in
+		"\(index + 1). \(album.name) (album by \(album.artist)), released \(album.release_date), \(album.disc_count) discs"
+	}
+	let session = LanguageModelSession(
+		instructions: "Pick the original studio album on which the song first came out. Prefer the earliest album. Do not pick a single or an EP. Avoid collections such as greatest hits, box sets, soundtracks and live albums, unless there is nothing else."
+	)
+	let answer = try await session.respond(
+		to: "Song: \(title) by \(artist)\nAlbums:\n\(list.joined(separator: "\n"))",
+		generating: AlbumChoice.self,
+		options: GenerationOptions(temperature: 0)
+	).content
+	return choices.indices.contains(answer.number - 1) ? choices[answer.number - 1] : nil
+}
+
+// The title clean-up can drop a word such as "live", but the studio album is wrong for that recording
+func isOriginalVersion(videoTitle video_title: String, title: String, artist: String) -> Bool {
+	recordingWords(video_title).isSubset(of: recordingWords("\(artist) \(title)")) && !hasVersionNote(title)
+}
+
+private func hasVersionNote(_ title: String) -> Bool {
+	recordingWords(title) != recordingWords(withoutVersionNotes(title))
+}
+
+private func recordingWords(_ text: String) -> Set<String> {
+	let words = text.lowercased().matches(of: /\b(live|unplugged|acoustic|demo|session|concert)s?\b/).map { String($0.1) }
+	return versionWords(text).union(words)
+}
+
+private func withoutCredits(_ title: String) -> String {
+	title
+		.replacing(/(?i)\s*[\(\[][^\)\]]*\b(feat|ft|featuring|remaster(ed)?)\b[^\)\]]*[\)\]]/, with: "")
+		.replacing(/(?i)\s+[-–—]\s+[^-–—]*\bremaster(ed)?\b.*$/, with: "")
+}
+
+private func isCollection(_ album: AppleAlbum, artist: String) -> Bool {
+	album.name.contains(/(?i) - (single|ep)$/)
+		|| album.name.contains(/(?i)\b(greatest|best|essentials?|hits|collection|anthology|gold|ultimate|definitive|singles|box set|soundtrack|live|unplugged|remix(es)?)\b/)
+		|| matchKey(album.artist) != matchKey(artist)
+}
+
+private func albumKey(_ album: AppleAlbum) -> String {
+	matchKey(withoutVersionNotes(album.name))
+}

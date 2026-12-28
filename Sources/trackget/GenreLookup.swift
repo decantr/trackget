@@ -4,11 +4,18 @@ struct AppleSong: Decodable {
 	let artistName: String
 	let trackName: String
 	let primaryGenreName: String?
+	var collectionName: String?
+	var collectionArtistName: String?
+	var releaseDate: String?
+	var trackNumber: Int?
+	var trackCount: Int?
+	var discCount: Int?
 }
 
 struct AppleMatch: Equatable {
 	let artist: String
 	let genre: String?
+	var albums: [AppleAlbum] = []
 }
 
 func appleMatch(title: String, artist: String) async throws -> AppleMatch? {
@@ -23,7 +30,7 @@ func appleMatch(title: String, artist: String) async throws -> AppleMatch? {
 		URLQueryItem(name: "term", value: "\(artist) \(splitTitle(withoutVersionNotes(title)).first ?? title)"),
 		URLQueryItem(name: "media", value: "music"),
 		URLQueryItem(name: "entity", value: "song"),
-		URLQueryItem(name: "limit", value: "25"),
+		URLQueryItem(name: "limit", value: "50"),
 	]
 	let response: Response = try await fetchJSON(address.url!.absoluteString)
 	return pickMatch(from: response.results, title: title, artist: artist)
@@ -46,7 +53,7 @@ func pickMatch(from songs: [AppleSong], title: String, artist: String) -> AppleM
 	let highest = counts.values.max()
 	// ID3v2.3 separates values with a slash, so "Hip-Hop/Rap" could read as two genres
 	let genre = names.first { counts[$0] == highest }?.replacingOccurrences(of: "/", with: " & ")
-	return AppleMatch(artist: apple_artist, genre: genre)
+	return AppleMatch(artist: apple_artist, genre: genre, albums: albumChoices(from: songs, title: title, artist: artist))
 }
 
 private func spelling(of artist: String, in found: String) -> String? {
@@ -62,14 +69,14 @@ private func songKeys(_ title: String) -> Set<String> {
 	Set(splitTitle(withoutVersionNotes(title)).map(matchKey).filter { !$0.isEmpty })
 }
 
-private func withoutVersionNotes(_ title: String) -> String {
+func withoutVersionNotes(_ title: String) -> String {
 	let base = title
 		.replacing(/\s*[\(\[][^\)\]]*[\)\]]/, with: "")
 		.replacing(/\s+[-–—]\s+.*$/, with: "")
 	return trimmed(base).isEmpty ? title : trimmed(base)
 }
 
-private func matchKey(_ text: String) -> String {
+func matchKey(_ text: String) -> String {
 	text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
 		.replacing(/^the\s+/, with: "")
 		.replacingOccurrences(of: "&", with: "and")

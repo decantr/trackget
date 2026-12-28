@@ -4,6 +4,7 @@ import FoundationModels
 struct ResolvedTrack: Equatable {
 	var guess: TrackGuess
 	var genre: String?
+	var albums: [AppleAlbum] = []
 }
 
 // The rules keep medleys and live notes that the model drops, so the model only helps when Apple does not know the rules' result
@@ -23,7 +24,7 @@ func resolveTrack(
 		return ResolvedTrack(guess: guess)
 	}
 	track.artist = match.artist
-	return ResolvedTrack(guess: track, genre: match.genre)
+	return ResolvedTrack(guess: track, genre: match.genre, albums: match.albums)
 }
 
 @Generable
@@ -62,6 +63,6 @@ func trackFromModel(title: String, artist: String, videoTitle video_title: Strin
 	)
 }
 
-private func versionWords(_ text: String) -> Set<String> {
+func versionWords(_ text: String) -> Set<String> {
 	Set(text.lowercased().matches(of: /\b(cover|remix|mix|karaoke|instrumental)(s|ed|es)?\b/).map { String($0.1) })
 }

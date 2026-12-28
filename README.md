@@ -36,6 +36,10 @@ Apple's music catalogue for it, and uses the genre from the site if there is no
 match. The Library tab finds songs that have no genre, suggests one for each and
 tags them in place. The searches send the title and artist to Apple.
 
+When the site gives no album, Look Up also fills in the album, year and track
+number from Apple. It leaves them alone for live versions, covers and remixes,
+and when it is not sure which album is the original.
+
 ## Development
 
 Needs Xcode (for Swift Testing) and [mise](https://mise.jdx.dev).
