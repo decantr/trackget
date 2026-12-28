@@ -31,7 +31,7 @@ func appleMatch(title: String, artist: String) async throws -> AppleMatch? {
 		URLQueryItem(name: "term", value: "\(artist) \(splitTitle(withoutVersionNotes(title)).first ?? title)"),
 		URLQueryItem(name: "media", value: "music"),
 		URLQueryItem(name: "entity", value: "song"),
-		URLQueryItem(name: "limit", value: "50"),
+		URLQueryItem(name: "limit", value: "200"),
 	]
 	let response: Response = try await fetchJSON(address.url!.absoluteString)
 	return pickMatch(from: response.results, title: title, artist: artist)
@@ -39,7 +39,8 @@ func appleMatch(title: String, artist: String) async throws -> AppleMatch? {
 
 // The same song can be on many albums with different genres, so the most common one wins
 func pickMatch(from songs: [AppleSong], title: String, artist: String) -> AppleMatch? {
-	let versions = songs.filter { spelling(of: artist, in: $0.artistName) != nil && isRemix($0.trackName) == isRemix(title) }
+	// Later results are mostly collections, which are often in another genre
+	let versions = songs.prefix(50).filter { spelling(of: artist, in: $0.artistName) != nil && isRemix($0.trackName) == isRemix(title) }
 	let same_song = versions.filter { matchKey(withoutVersionNotes($0.trackName)) == matchKey(withoutVersionNotes(title)) }
 	let medleys = versions.filter { !songKeys($0.trackName).isDisjoint(with: songKeys(title)) }
 	let matches = same_song.isEmpty ? medleys : same_song

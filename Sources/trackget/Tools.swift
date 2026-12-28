@@ -91,10 +91,7 @@ enum Tools {
 
 	static func ytDlpRelease(_ version: String) async throws -> Tool {
 		let base = "https://github.com/yt-dlp/yt-dlp/releases/download/\(version)"
-		let (data, response) = try await URLSession.shared.data(from: URL(string: "\(base)/SHA2-256SUMS")!)
-		if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-			throw HTTPError(status: http.statusCode, address: "\(base)/SHA2-256SUMS")
-		}
+		let data = try await fetchData(URL(string: "\(base)/SHA2-256SUMS")!)
 		let line = String(decoding: data, as: UTF8.self)
 			.split(separator: "\n")
 			.first { $0.hasSuffix(" yt-dlp_macos.zip") }
@@ -149,12 +146,16 @@ func sha256Hex(of file: URL) throws -> String {
 	SHA256.hash(data: try Data(contentsOf: file)).map { String(format: "%02x", $0) }.joined()
 }
 
-func fetchJSON<T: Decodable>(_ address: String) async throws -> T {
-	let (data, response) = try await URLSession.shared.data(from: URL(string: address)!)
+func fetchData(_ url: URL) async throws -> Data {
+	let (data, response) = try await URLSession.shared.data(from: url)
 	if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-		throw HTTPError(status: http.statusCode, address: address)
+		throw HTTPError(status: http.statusCode, address: url.absoluteString)
 	}
-	return try JSONDecoder().decode(T.self, from: data)
+	return data
+}
+
+func fetchJSON<T: Decodable>(_ address: String) async throws -> T {
+	try JSONDecoder().decode(T.self, from: await fetchData(URL(string: address)!))
 }
 
 struct HTTPError: LocalizedError {

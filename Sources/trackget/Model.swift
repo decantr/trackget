@@ -375,12 +375,8 @@ final class Model {
 			return nil
 		}
 		do {
-			let (data, response) = try await URLSession.shared.data(from: cover_url)
-			if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-				throw HTTPError(status: http.statusCode, address: cover_url.absoluteString)
-			}
 			let file = folder.appendingPathComponent("apple-cover.jpg")
-			try data.write(to: file)
+			try await fetchData(cover_url).write(to: file)
 			return file
 		} catch {
 			appendLog("!! Kept the video thumbnail, because the album cover failed: \(error.localizedDescription)")

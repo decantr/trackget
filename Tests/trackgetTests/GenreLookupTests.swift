@@ -65,6 +65,12 @@ struct PickMatchTests {
 		#expect(pickMatch(from: guests, title: "Get Lucky", artist: "daft punk")?.artist == "Daft Punk")
 	}
 
+	@Test func takesGenreFromTheFirstResults() {
+		let first = Array(repeating: song("Boston", "Long Time", "Rock"), count: 50)
+		let later = Array(repeating: song("Boston", "Long Time", "Pop"), count: 60)
+		#expect(pickMatch(from: first + later, title: "Long Time", artist: "Boston")?.genre == "Rock")
+	}
+
 	@Test func listsAlbums() {
 		var long_time = song("Boston", "Long Time", "Rock")
 		long_time.collectionName = "Boston"
