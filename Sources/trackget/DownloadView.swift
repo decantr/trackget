@@ -38,6 +38,7 @@ struct DownloadView: View {
 						TextField("Album artist", text: $model.album_artist)
 						TextField("Year", text: $model.year)
 						TextField("Track number", text: $model.track_number)
+						TextField("Disc number", text: $model.disc_number)
 					}
 				}
 

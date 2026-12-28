@@ -75,13 +75,15 @@ func writeAudio(
 
 // MP3 and M4A keep "3/8" in one field, but Vorbis players expect the total in its own tag, and they disagree on its name
 private func vorbisTags(_ key: String, _ value: String) -> [(String, String)] {
-	guard key == "track" else {
+	guard let total_names = vorbis_totals[key] else {
 		return [(key, value)]
 	}
 	let numbers = value.split(separator: "/", maxSplits: 1).map(String.init)
 	let total = numbers.count == 2 ? numbers[1] : ""
-	return [("track", numbers.first ?? ""), ("TRACKTOTAL", total), ("TOTALTRACKS", total)]
+	return [(key, numbers.first ?? "")] + total_names.map { ($0, total) }
 }
+
+private let vorbis_totals = ["track": ["TRACKTOTAL", "TOTALTRACKS"], "disc": ["DISCTOTAL", "TOTALDISCS"]]
 
 // ffmpeg cannot write a cover art stream to Ogg, only the tag that holds the picture; a file avoids the argument size limit
 @MainActor
@@ -164,7 +166,7 @@ func setGenre(_ genre: String, of file: URL) async throws {
 }
 
 private let technical_tags: Set = ["encoder", "major_brand", "minor_version", "compatible_brands", "handler_name", "vendor_id", "language", "creation_time", "duration", "genre"]
-private let trackget_tags: Set = ["title", "artist", "artists", "album", "album_artist", "date", "track"]
+private let trackget_tags: Set = ["title", "artist", "artists", "album", "album_artist", "date", "track", "disc"]
 
 // ffmpeg renames or drops some other tags without a sign, and joins repeated ones with a bare semicolon
 func tagsAtRisk(_ tags: [String: String]) -> [String] {
@@ -221,9 +223,11 @@ func readAudioInfo(_ file: URL) async throws -> AudioInfo {
 	for (key, value) in (audio?.tags ?? [:]).merging(probe.format.tags ?? [:], uniquingKeysWith: { $1 }) {
 		tags[key.lowercased()] = value
 	}
-	let totals = ["tracktotal", "totaltracks"].compactMap { tags.removeValue(forKey: $0) }
-	if let track = tags["track"], !track.contains("/"), let total = totals.first {
-		tags["track"] = "\(track)/\(total)"
+	for (key, total_names) in vorbis_totals {
+		let totals = total_names.compactMap { tags.removeValue(forKey: $0.lowercased()) }
+		if let number = tags[key], !number.contains("/"), let total = totals.first {
+			tags[key] = "\(number)/\(total)"
+		}
 	}
 	let chapters = (probe.chapters ?? []).map { chapter in
 		Chapter(start_time: Double(chapter.start_time) ?? 0, end_time: Double(chapter.end_time) ?? 0, title: chapter.tags?["title"])

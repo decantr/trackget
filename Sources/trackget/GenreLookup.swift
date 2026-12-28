@@ -9,6 +9,7 @@ struct AppleSong: Decodable {
 	var releaseDate: String?
 	var trackNumber: Int?
 	var trackCount: Int?
+	var discNumber: Int?
 	var discCount: Int?
 	var artworkUrl100: String?
 }

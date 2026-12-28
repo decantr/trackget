@@ -67,7 +67,7 @@ struct GenreFileTests {
 	func setsGenreAndKeepsTheRest(ext: String) async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
-		let tags = ["title=Old", "artist=Boston", "ARTISTS=Boston; Guest", "album=Debut", "album_artist=Boston", "date=1976", "track=1/8"]
+		let tags = ["title=Old", "artist=Boston", "ARTISTS=Boston; Guest", "album=Debut", "album_artist=Boston", "date=1976", "track=1/8", "disc=1/2"]
 		let song = try await makeSong("song.\(ext)", tags: tags, in: folder)
 		let before = try await readAudioInfo(song).tags
 		try await setGenre("Rock", of: song)

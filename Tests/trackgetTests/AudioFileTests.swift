@@ -20,31 +20,33 @@ struct AudioFileTests {
 		#expect(tags["album"] == nil)
 	}
 
-	@Test(arguments: ["opus", "m4a", "mp3", "flac"])
-	func replacesTrackNumberAndTotal(ext: String) async throws {
+	@Test(arguments: ["opus", "m4a", "mp3", "flac"], ["track", "disc"])
+	func replacesNumberAndTotal(ext: String, key: String) async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
 		let source = try await makeSong("source.\(ext)", in: folder)
 		let numbered = folder.appendingPathComponent("numbered.\(ext)")
-		try await writeAudio(from: source, to: numbered, tags: [("track", "3/8")], log: { _ in })
-		#expect(try await readAudioInfo(numbered).tags["track"] == "3/8")
+		try await writeAudio(from: source, to: numbered, tags: [(key, "3/8")], log: { _ in })
+		#expect(try await readAudioInfo(numbered).tags[key] == "3/8")
 
 		let changed = folder.appendingPathComponent("changed.\(ext)")
-		try await writeAudio(from: numbered, to: changed, tags: [("track", "4")], log: { _ in })
-		#expect(try await readAudioInfo(changed).tags["track"] == "4")
+		try await writeAudio(from: numbered, to: changed, tags: [(key, "4")], log: { _ in })
+		#expect(try await readAudioInfo(changed).tags[key] == "4")
 	}
 
 	@Test(arguments: ["opus", "flac"])
-	func writesVorbisTrackTotalSeparately(ext: String) async throws {
+	func writesVorbisTotalsSeparately(ext: String) async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
 		let source = try await makeSong("source.\(ext)", in: folder)
 		let target = folder.appendingPathComponent("target.\(ext)")
-		try await writeAudio(from: source, to: target, tags: [("track", "3/8")], log: { _ in })
+		try await writeAudio(from: source, to: target, tags: [("track", "3/8"), ("disc", "1/2")], log: { _ in })
 		let data = try Data(contentsOf: target)
-		#expect(data.range(of: Data("TRACKTOTAL=8".utf8)) != nil)
-		#expect(data.range(of: Data("TOTALTRACKS=8".utf8)) != nil)
+		for tag in ["TRACKTOTAL=8", "TOTALTRACKS=8", "DISCTOTAL=2", "TOTALDISCS=2"] {
+			#expect(data.range(of: Data(tag.utf8)) != nil)
+		}
 		#expect(data.range(of: Data("=3/8".utf8)) == nil)
+		#expect(data.range(of: Data("=1/2".utf8)) == nil)
 	}
 
 	@Test(arguments: ["opus", "m4a", "mp3", "flac"])

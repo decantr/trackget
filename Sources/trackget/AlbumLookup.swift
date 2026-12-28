@@ -7,6 +7,7 @@ struct AppleAlbum: Equatable, Identifiable {
 	let release_date: String
 	let track_number: String
 	let disc_count: Int
+	var disc_number = ""
 	var cover_url: URL?
 	var is_same_recording = true
 
@@ -37,14 +38,22 @@ func albumChoices(from songs: [AppleSong], title: String, artist: String) -> [Ap
 			name: name,
 			artist: song.collectionArtistName ?? (matchKey(song.artistName) == wanted_artist ? song.artistName : main_artist),
 			release_date: String(date.prefix(10)),
-			track_number: [song.trackNumber, song.trackCount].compactMap { $0.map(String.init) }.joined(separator: "/"),
+			track_number: numberWithTotal(song.trackNumber, song.trackCount),
 			disc_count: song.discCount ?? 1,
+			disc_number: numberWithTotal(song.discNumber, song.discCount),
 			cover_url: song.artworkUrl100.flatMap { URL(string: $0.replacingOccurrences(of: "100x100", with: "1200x1200")) },
 			is_same_recording: matchKey(withoutCredits(song.trackName)) == wanted_title && !hasVersionNote(song.trackName)
 		)
 	}
 	var names: Set<String> = []
 	return albums.sorted { sortKey($0) < sortKey($1) }.filter { names.insert($0.name).inserted }
+}
+
+private func numberWithTotal(_ number: Int?, _ total: Int?) -> String {
+	guard let number else {
+		return ""
+	}
+	return total.map { "\(number)/\($0)" } ?? "\(number)"
 }
 
 private func sortKey(_ album: AppleAlbum) -> (Int, Int, String) {

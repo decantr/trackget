@@ -6,7 +6,7 @@ struct AlbumChoicesTests {
 	private func song(_ artist: String, _ track: String, album: String = "Rumours", by album_artist: String? = nil, discs: Int = 1) -> AppleSong {
 		AppleSong(
 			artistName: artist, trackName: track, primaryGenreName: "Rock", collectionName: album,
-			collectionArtistName: album_artist, releaseDate: "1977-02-04T08:00:00Z", trackNumber: 2, trackCount: 11, discCount: discs,
+			collectionArtistName: album_artist, releaseDate: "1977-02-04T08:00:00Z", trackNumber: 2, trackCount: 11, discNumber: 1, discCount: discs,
 			artworkUrl100: "https://a.example/cover.jpg/100x100bb.jpg"
 		)
 	}
@@ -15,7 +15,7 @@ struct AlbumChoicesTests {
 		let albums = albumChoices(from: [song("Fleetwood Mac", "Dreams")], title: "Dreams", artist: "fleetwood mac")
 		let cover_url = URL(string: "https://a.example/cover.jpg/1200x1200bb.jpg")
 		#expect(albums == [
-			AppleAlbum(name: "Rumours", artist: "Fleetwood Mac", release_date: "1977-02-04", track_number: "2/11", disc_count: 1, cover_url: cover_url),
+			AppleAlbum(name: "Rumours", artist: "Fleetwood Mac", release_date: "1977-02-04", track_number: "2/11", disc_count: 1, disc_number: "1/1", cover_url: cover_url),
 		])
 		#expect(albums.first?.year == "1977")
 	}
@@ -24,6 +24,7 @@ struct AlbumChoicesTests {
 		let album = albumChoices(from: [song("A", "Dreams", by: "Various Artists", discs: 4)], title: "Dreams", artist: "A").first
 		#expect(album?.artist == "Various Artists")
 		#expect(album?.disc_count == 4)
+		#expect(album?.disc_number == "1/4")
 	}
 
 	@Test(arguments: ["Dreams (Remix)", "Dreams of You"])
@@ -99,7 +100,7 @@ struct ChooseAlbumTests {
 struct AlbumCoverTests {
 	private func album(_ name: String) -> AppleAlbum {
 		AppleAlbum(
-			name: name, artist: "A", release_date: "1977-02-04", track_number: "1/9", disc_count: 1,
+			name: name, artist: "A", release_date: "1977-02-04", track_number: "1/9", disc_count: 1, disc_number: "1/2",
 			cover_url: URL(string: "https://a.example/\(name.count).jpg")
 		)
 	}
@@ -181,9 +182,9 @@ struct AlbumCoverTests {
 		let model = Model(genres: GenreList(defaults: nil))
 		model.year = "2016"
 		model.useAlbum(album("Rumours"))
-		#expect([model.album, model.album_artist, model.track_number, model.year] == ["Rumours", "A", "1/9", "1977"])
+		#expect([model.album, model.album_artist, model.track_number, model.disc_number, model.year] == ["Rumours", "A", "1/9", "1/2", "1977"])
 		model.useAlbum(nil)
-		#expect([model.album, model.album_artist, model.track_number, model.year] == ["", "", "", "1977"])
+		#expect([model.album, model.album_artist, model.track_number, model.disc_number, model.year] == ["", "", "", "", "1977"])
 		#expect(model.apple_album == nil)
 	}
 }

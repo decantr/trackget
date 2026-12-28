@@ -42,6 +42,7 @@ final class Model {
 	var year = ""
 	var genre = ""
 	var track_number = ""
+	var disc_number = ""
 	var parts: [Part] = []
 	var split_parts = false
 	var chapter_count = 0
@@ -135,6 +136,7 @@ final class Model {
 		cover_album = album
 		album_artist = choice?.artist ?? ""
 		track_number = choice?.track_number ?? ""
+		disc_number = choice?.disc_number ?? ""
 		year = choice?.year ?? year
 	}
 
@@ -147,6 +149,7 @@ final class Model {
 		year = ""
 		genre = ""
 		track_number = ""
+		disc_number = ""
 		parts = []
 		split_parts = false
 		chapter_count = 0
@@ -418,6 +421,7 @@ final class Model {
 			("date", year),
 			("genre", genre),
 			("track", track_number),
+			("disc", disc_number),
 		]
 	}
 
