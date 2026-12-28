@@ -8,9 +8,9 @@ enum AudioFormat: String, CaseIterable, Identifiable {
 
 	var label: String {
 		switch self {
-		case .opus: "Opus (best quality)"
-		case .m4a: "M4A (plays on Apple devices)"
-		case .mp3: "MP3 (re-encoded, for old players)"
+		case .opus: "Opus"
+		case .m4a: "M4A"
+		case .mp3: "MP3 (re-encode)"
 		}
 	}
 

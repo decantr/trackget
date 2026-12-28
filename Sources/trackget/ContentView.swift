@@ -11,6 +11,7 @@ struct ContentView: View {
 	@State private var editor: Editor
 	@State private var library: Library
 	@State private var tab = AppTab.download
+	@State private var show_settings = false
 
 	init() {
 		let genres = GenreList()
@@ -20,21 +21,30 @@ struct ContentView: View {
 	}
 
 	var body: some View {
-		TabView(selection: $tab) {
-			DownloadView(model: model) { file in
-				tab = .edit
-				Task { await editor.open(file) }
+		ZStack {
+			TabView(selection: $tab) {
+				DownloadView(model: model) { file in
+					tab = .edit
+					Task { await editor.open(file) }
+				}
+				.tabItem { Text("Download") }
+				.tag(AppTab.download)
+
+				EditorView(editor: editor)
+					.tabItem { Text("Edit") }
+					.tag(AppTab.edit)
+
+				LibraryView(library: library)
+					.tabItem { Text("Library") }
+					.tag(AppTab.library)
 			}
-			.tabItem { Text("Download") }
-			.tag(AppTab.download)
+			.opacity(show_settings ? 0 : 1)
+			// Otherwise Return would press Download behind the settings
+			.disabled(show_settings)
 
-			EditorView(editor: editor)
-				.tabItem { Text("Edit") }
-				.tag(AppTab.edit)
-
-			LibraryView(library: library)
-				.tabItem { Text("Library") }
-				.tag(AppTab.library)
+			if show_settings {
+				SettingsView { show_settings = false }
+			}
 		}
 		.frame(minWidth: 560, minHeight: 560)
 		.toolbar {
@@ -65,7 +75,8 @@ struct ContentView: View {
 			ToolbarSpacer(.fixed)
 			// Last, so it stays at the window edge when an update button appears
 			ToolbarItem {
-				SettingsLink()
+				Toggle("Settings", systemImage: "gearshape", isOn: $show_settings)
+					.keyboardShortcut(",", modifiers: .command)
 					.help("Folder, format and non-music parts")
 			}
 		}

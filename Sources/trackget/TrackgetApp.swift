@@ -7,9 +7,5 @@ struct TrackgetApp: App {
 			ContentView()
 		}
 		.windowResizability(.contentMinSize)
-
-		Settings {
-			SettingsView()
-		}
 	}
 }
