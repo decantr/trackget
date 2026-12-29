@@ -137,16 +137,9 @@ struct SharedSongTests {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
 		let song = try await makeSong("song.opus", in: folder)
-		let touching = Task {
-			var date = Date.now
-			while !Task.isCancelled {
-				date += 10
-				try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: song.path)
-				try? await Task.sleep(for: .milliseconds(5))
-			}
-		}
+		let changing = keepChanging(song)
 		await #expect(throws: ShellError.self) { try await setTags(["title": "New"], of: song) }
-		touching.cancel()
+		changing.cancel()
 		#expect(try await readAudioInfo(song).tags["title"] == "Old")
 	}
 }

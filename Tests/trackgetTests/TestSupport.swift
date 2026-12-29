@@ -35,3 +35,16 @@ func makeSong(_ name: String, tags: [String] = ["title=Old", "artist=Boston"], i
 	}
 	return song
 }
+
+// Changes only the date, as another app would do during a save
+@MainActor
+func keepChanging(_ file: URL) -> Task<Void, Never> {
+	Task {
+		var date = Date.now
+		while !Task.isCancelled {
+			date += 10
+			try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+			try? await Task.sleep(for: .milliseconds(5))
+		}
+	}
+}

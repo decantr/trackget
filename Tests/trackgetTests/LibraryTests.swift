@@ -287,6 +287,19 @@ struct LibrarySearchTests {
 		#expect(!library.songs[3].has_details)
 	}
 
+	@Test func newSearchOnlyFillsGapsAgain() async {
+		let tusk = AppleAlbum(name: "Tusk", artist: "Fleetwood Mac", release_date: "1979", track_number: "3/20", disc_count: 1)
+		let library = library { _, artist in AppleMatch(artist: artist, genre: nil, albums: [tusk]) }
+		library.songs = [song(["title": "Sara", "artist": "Fleetwood Mac", "genre": "Rock", "album": "Tusk", "album_artist": "Fleetwood Mac", "date": "2004", "track": "9"])]
+		library.lists_all = true
+		await findAllDetails(library)
+		library.useAlbum(tusk, for: library.songs[0])
+		#expect(library.songs[0].new_tags["date"] == "1979")
+		await library.findDetails()
+		#expect(library.songs[0].chosen_album == tusk)
+		#expect(library.songs[0].new_tags["date"] == nil)
+	}
+
 	@Test func leavesHiddenSongsAlone() async {
 		let library = library { _, _ in rock }
 		library.songs[0].tags = ["title": "One", "genre": "Pop", "album": "A", "album_artist": "A", "date": "1976", "track": "1"]

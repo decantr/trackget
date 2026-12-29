@@ -269,18 +269,9 @@ struct ConvertTests {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
 		let song = try await makeSong("song.opus", in: folder)
-		var is_done = false
-		let touching = Task {
-			var date = Date.now
-			while !is_done {
-				date += 10
-				try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: song.path)
-				try? await Task.sleep(for: .milliseconds(5))
-			}
-		}
+		let changing = keepChanging(song)
 		await #expect(throws: ShellError.self) { try await convertSong(song, to: .mp3) { _ in Issue.record("Moved a changed song") } }
-		is_done = true
-		await touching.value
+		changing.cancel()
 		#expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("song.mp3").path))
 	}
 }

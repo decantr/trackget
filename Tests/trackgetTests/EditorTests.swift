@@ -256,6 +256,26 @@ struct EditorSaveTests {
 		editor.close()
 	}
 
+	@Test func findDetailsKeepsTheChosenCover() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.mp3", tags: ["title=Sara", "artist=A"], in: folder)
+		try await setTags([:], cover: try await picture("wide.jpg", size: "160x90", in: folder), of: song)
+		let album = AppleAlbum(name: "Tusk", artist: "A", release_date: "1979", track_number: "3", disc_count: 1, cover_url: URL(string: "https://a.example/a.jpg"))
+		let editor = Editor(genres: GenreList(defaults: nil), find_match: { _, artist in AppleMatch(artist: artist, genre: nil, albums: [album]) })
+		await editor.open(song)
+		editor.useCover(try await picture("own.png", size: "80x80", in: folder))
+		let own_cover = try #require(editor.new_cover)
+		await editor.findDetails()
+		#expect(editor.new_cover == own_cover)
+
+		await editor.saveChanges()
+		await editor.findDetails()
+		#expect(editor.new_cover == nil)
+		#expect(try await readAudioInfo(song).cover_size == CGSize(width: 80, height: 80))
+		editor.close()
+	}
+
 	@Test func failedSaveKeepsTheFileAndTheEdits() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
