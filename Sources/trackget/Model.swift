@@ -57,6 +57,7 @@ final class Model {
 	var saved_file: URL?
 	var installed_version = ""
 	var latest_version: String?
+	var was_ytdlp_checked = false
 	var app_update: AppRelease?
 	var update_declined = false
 	let genres: GenreList
@@ -76,6 +77,19 @@ final class Model {
 			return false
 		}
 		return installed_version.compare(latest_version, options: .numeric) == .orderedAscending
+	}
+
+	var ytdlp_action: String? {
+		guard was_ytdlp_checked else {
+			return nil
+		}
+		if installed_version.isEmpty {
+			return "Reinstall yt-dlp"
+		}
+		guard let latest_version else {
+			return "Update yt-dlp"
+		}
+		return update_available ? "Update yt-dlp to \(latest_version)" : nil
 	}
 
 	// Another album name typed by hand makes Apple's cover wrong
@@ -230,6 +244,7 @@ final class Model {
 	func checkYtDlpVersion() async {
 		// The status already says why the install failed
 		guard Tools.missing.isEmpty else {
+			was_ytdlp_checked = true
 			return
 		}
 		let text = await readYtDlpVersions()
@@ -239,10 +254,12 @@ final class Model {
 	}
 
 	private func readYtDlpVersions() async -> String {
+		defer { was_ytdlp_checked = true }
 		let version: String
 		do {
 			version = try await toolVersion(Tools.path("yt-dlp"))
 		} catch {
+			installed_version = ""
 			appendLog("!! yt-dlp did not start: \(error.localizedDescription)")
 			return "yt-dlp did not start, see log"
 		}

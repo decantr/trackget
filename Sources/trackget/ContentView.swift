@@ -58,17 +58,16 @@ struct ContentView: View {
 		.frame(minWidth: 560, minHeight: 560)
 		.toolbar {
 			ToolbarItemGroup {
-				Button {
-					Task { await model.updateYtDlp() }
-				} label: {
-					Label(
-						model.update_available ? "Update yt-dlp to \(model.latest_version ?? "")" : "Update yt-dlp",
-						systemImage: model.update_available ? "arrow.down.circle.fill" : "arrow.triangle.2.circlepath"
-					)
-					.labelStyle(.titleAndIcon)
+				if let ytdlp_action = model.ytdlp_action {
+					Button {
+						Task { await model.updateYtDlp() }
+					} label: {
+						Label(ytdlp_action, systemImage: model.update_available ? "arrow.down.circle.fill" : "arrow.triangle.2.circlepath")
+							.labelStyle(.titleAndIcon)
+					}
+					.help(model.installed_version.isEmpty ? "yt-dlp does not start" : "Installed: yt-dlp \(model.installed_version)")
+					.disabled(model.busy)
 				}
-				.help(model.installed_version.isEmpty ? "Update yt-dlp" : "Installed: yt-dlp \(model.installed_version)")
-				.disabled(model.busy)
 
 				if let app_update = model.app_update {
 					Button {

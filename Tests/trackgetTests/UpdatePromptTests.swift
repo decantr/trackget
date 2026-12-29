@@ -23,6 +23,19 @@ struct UpdatePromptTests {
 		#expect(!model.should_offer_update)
 	}
 
+	@Test(arguments: [
+		("2026.12.01", "2026.12.01", nil),
+		("2026.12.01", "2026.12.20", "Update yt-dlp to 2026.12.20"),
+		("2026.12.01", nil, "Update yt-dlp"),
+		("", "2026.12.01", "Reinstall yt-dlp"),
+	] as [(String, String?, String?)])
+	func offersYtDlpActionOnlyWhenNeeded(installed: String, latest: String?, action: String?) {
+		let model = model(installed: installed, latest: latest)
+		#expect(model.ytdlp_action == nil)
+		model.was_ytdlp_checked = true
+		#expect(model.ytdlp_action == action)
+	}
+
 	@Test func doesNotDownloadWhileBusy() async {
 		let model = model()
 		let song = URL(fileURLWithPath: "/song.mp3")
