@@ -101,6 +101,26 @@ struct ConvertTests {
 		}
 	}
 
+	@Test func splitTracksGetNoChapters() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSongWithChapters("song.opus", titles: ["One", "Two"], in: folder)
+		let editor = Editor(genres: GenreList(defaults: nil))
+		await editor.open(song)
+		#expect(editor.chapters.count == 2)
+		editor.artist = "A"
+		editor.seek(2)
+		editor.split()
+		editor.parts[0].artist = "A"
+		editor.parts[0].title = "First"
+		editor.parts[1].title = "Second"
+		await editor.save(to: folder)
+		for title in ["First", "Second"] {
+			#expect(try await readAudioInfo(folder.appendingPathComponent("A - \(title).opus")).chapters.isEmpty)
+		}
+		editor.close()
+	}
+
 	@Test func tagSaveRefusesToLoseChapters() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }

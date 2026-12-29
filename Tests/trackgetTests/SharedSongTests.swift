@@ -142,4 +142,67 @@ struct SharedSongTests {
 		changing.cancel()
 		#expect(try await readAudioInfo(song).tags["title"] == "Old")
 	}
+
+	@Test func openingAnotherSongDropsTheEdits() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let one = try await makeSong("one.mp3", tags: ["title=One", "artist=A", "album=Debut"], in: folder)
+		let two = try await makeSong("two.mp3", tags: ["title=Two", "artist=B"], in: folder)
+		let album = AppleAlbum(name: "Debut", artist: "A", release_date: "1976", track_number: "1", disc_count: 1)
+		let editor = Editor(genres: genres, lock: lock, find_match: { _, artist in AppleMatch(artist: artist, genre: nil, albums: [album]) })
+		await editor.open(one)
+		await editor.findDetails()
+		editor.useCover(folder.appendingPathComponent("cover.jpg"))
+		#expect(editor.new_cover != nil && editor.apple_album == album)
+		await editor.open(two)
+		#expect([editor.title, editor.album, editor.year] == ["Two", "", ""])
+		#expect(editor.new_cover == nil && editor.apple_album == nil && editor.album_choices.isEmpty)
+		#expect(!editor.can_save_changes)
+		editor.close()
+	}
+
+	@Test func lateRefreshLeavesTheNextSongAlone() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let one = try await makeSong("one.mp3", tags: ["title=One", "artist=A"], in: folder)
+		let two = try await makeSong("two.mp3", tags: ["title=Two", "artist=B"], in: folder)
+		let editor = Editor(genres: genres, lock: lock)
+		await editor.open(two)
+		editor.file = one
+		let refresh = Task { await editor.followFile(one, to: one) }
+		await Task.yield()
+		editor.file = two
+		await refresh.value
+		#expect(editor.title == "Two")
+		editor.close()
+	}
+
+	@Test func everySaveHoldsTheLock() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.mp3", tags: ["title=One", "artist=A"], in: folder)
+		let picture = try Data(contentsOf: folder.appendingPathComponent("cover.jpg"))
+		let address = URL(string: "https://a.example/a.jpg")!
+		var held: [Bool] = []
+		let fetch_cover: (URL) async throws -> Data = { _ in
+			held.append(lock.is_held)
+			return picture
+		}
+		let editor = Editor(genres: genres, lock: lock, fetch_cover: fetch_cover)
+		await editor.open(song)
+		editor.new_cover = address
+		await editor.save(to: folder)
+		#expect(!lock.is_held)
+		await editor.saveChanges()
+		#expect(!lock.is_held)
+		editor.close()
+
+		let library = Library(genres: genres, lock: lock, fetch_cover: fetch_cover)
+		await library.scan(folder)
+		let album = AppleAlbum(name: "Debut", artist: "A", release_date: "1976", track_number: "1", disc_count: 1, cover_url: address)
+		library.useAlbum(album, for: library.songs[0])
+		await library.applyDetails()
+		#expect(!lock.is_held)
+		#expect(held == [true, true, true])
+	}
 }
