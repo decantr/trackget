@@ -52,6 +52,10 @@ struct LibrarySong: Identifiable {
 		return album
 	}
 
+	func hasSameSearch(as other: LibrarySong) -> Bool {
+		title == other.title && artist == other.artist && tags["album"] == other.tags["album"]
+	}
+
 	func isMissing(_ key: String) -> Bool {
 		trimmed(tags[key] ?? "").isEmpty || (whole_song != nil && key != "genre")
 	}
@@ -181,25 +185,30 @@ final class Library {
 		stop_requested = false
 		var searched: Set<URL> = []
 		var failure: String?
-		for (checked, song) in waiting.enumerated() {
+		for (checked, id) in waiting.map(\.id).enumerated() {
 			progress = Double(checked) / Double(waiting.count)
 			await waitForLimit(checked: checked, of: waiting.count)
 			if stop_requested {
 				break
+			}
+			// The Edit tab can save or convert a song during the search
+			guard let song = songs.first(where: { $0.id == id }) else {
+				continue
 			}
 			status = "Finding details \(checked + 1) of \(waiting.count)…"
 			limit.record(at: .now)
 			do {
 				let match = try await find_match(song.whole_song ?? song.title, song.artist)
 				let album = await findAlbum(for: song, in: match?.albums ?? [])
-				if let index = songs.firstIndex(where: { $0.id == song.id }) {
-					songs[index].found_genre = genres.matched(match?.genre ?? "")
-					songs[index].album_choices = match?.albums ?? []
-					songs[index].chosen_album = album
-					songs[index].replaces_tags = false
-					songs[index].was_searched = true
+				guard let index = songs.firstIndex(where: { $0.id == id }), songs[index].hasSameSearch(as: song) else {
+					continue
 				}
-				searched.insert(song.id)
+				songs[index].found_genre = genres.matched(match?.genre ?? "")
+				songs[index].album_choices = match?.albums ?? []
+				songs[index].chosen_album = album
+				songs[index].replaces_tags = false
+				songs[index].was_searched = true
+				searched.insert(id)
 			} catch {
 				failure = error.localizedDescription
 				break

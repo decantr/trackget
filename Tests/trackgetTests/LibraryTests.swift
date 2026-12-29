@@ -300,6 +300,53 @@ struct LibrarySearchTests {
 		#expect(library.songs[0].new_tags["date"] == nil)
 	}
 
+	@Test func searchUsesTagsSavedDuringTheSearch() async {
+		var searched: [String] = []
+		var edit = {}
+		let library = library { title, artist in
+			searched.append(title)
+			edit()
+			return AppleMatch(artist: artist, genre: "Genre of \(title)")
+		}
+		edit = { [weak library] in
+			library?.songs[1].tags["title"] = "Right"
+			edit = {}
+		}
+		await findAllDetails(library)
+		#expect(searched == ["One", "Right", "Three"])
+		#expect(genres(library) == ["Genre of One", "Genre of Right", "Genre of Three"])
+	}
+
+	@Test(arguments: ["title", "artist", "album"])
+	func dropsResultOfOldTags(key: String) async {
+		var edit = {}
+		let library = library { _, artist in
+			edit()
+			return AppleMatch(artist: artist, genre: "Rock")
+		}
+		edit = { [weak library] in library?.songs[0].tags[key] = "Right" }
+		await findAllDetails(library)
+		#expect(genres(library) == ["", "Rock", "Rock"])
+		#expect(library.songs.map(\.was_searched) == [false, true, true])
+		#expect(library.songs_to_search.map(\.id) == [library.songs[0].id])
+		#expect(library.status == "Found details for 2 of 3 songs")
+		#expect(!library.busy)
+	}
+
+	@Test func searchSkipsSongConvertedMeanwhile() async {
+		var searched: [String] = []
+		var convert = {}
+		let library = library { title, _ in
+			searched.append(title)
+			convert()
+			return rock
+		}
+		convert = { [weak library] in library?.followFile(URL(fileURLWithPath: "/music/Two.mp3"), to: URL(fileURLWithPath: "/music/Two.m4a")) }
+		await findAllDetails(library)
+		#expect(searched == ["One", "Three"])
+		#expect(library.songs.map(\.was_searched) == [true, false, true])
+	}
+
 	@Test func leavesHiddenSongsAlone() async {
 		let library = library { _, _ in rock }
 		library.songs[0].tags = ["title": "One", "genre": "Pop", "album": "A", "album_artist": "A", "date": "1976", "track": "1"]
