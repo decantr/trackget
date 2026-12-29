@@ -32,6 +32,14 @@ final class Editor {
 	var album_artist = ""
 	var genre = ""
 	var track_number = ""
+	var disc_number = ""
+	var year = ""
+	var album_choices: [AppleAlbum] = []
+	var apple_album: AppleAlbum?
+	var new_cover: URL?
+	private var old_cover: URL?
+	private var has_video_thumbnail = false
+	private var file_tags: [String: String] = [:]
 	var trim_start = 0.0
 	var trim_end = 0.0
 	var cuts: [Double] = []
@@ -49,12 +57,26 @@ final class Editor {
 	var saved_file: URL?
 	let genres: GenreList
 
-	init(genres: GenreList = GenreList()) {
+	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
+	@ObservationIgnored private let fetch_cover: (URL) async throws -> Data
+
+	init(
+		genres: GenreList = GenreList(),
+		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
+		fetch_cover: @escaping (URL) async throws -> Data = fetchData
+	) {
 		self.genres = genres
+		self.find_match = find_match
+		self.fetch_cover = fetch_cover
 	}
 
+	private static let fields: [(String, ReferenceWritableKeyPath<Editor, String>)] = [
+		("title", \.title), ("artist", \.artist), ("genre", \.genre), ("album", \.album), ("album_artist", \.album_artist),
+		("date", \.year), ("track", \.track_number), ("disc", \.disc_number),
+	]
+
 	@ObservationIgnored private var player: AVAudioPlayer?
-	@ObservationIgnored private var preview_file: URL?
+	@ObservationIgnored private var temp_files: [URL] = []
 	@ObservationIgnored private var ticker: Task<Void, Never>?
 
 	var boundaries: [Double] { [trim_start] + cuts + [trim_end] }
@@ -63,7 +85,7 @@ final class Editor {
 
 	// Split parts belong to the release that Title and Artist name
 	var parts_album: String { album.isEmpty ? title : album }
-	var part_tracks: [String] { partTracks(parts.map { ($0.include, $0.title) }, of: title, track: track_number) }
+	var part_tracks: [String] { partTracks(parts.map { ($0.include, $0.title) }, of: title, track: track_number, album: apple_album) }
 	var parts_album_artist: String { album_artist.isEmpty ? artist : album_artist }
 
 	var can_save: Bool {
@@ -77,9 +99,32 @@ final class Editor {
 		return !title.isEmpty && !artist.isEmpty
 	}
 
+	var cover: URL? { new_cover ?? old_cover }
+
+	private var changed_tags: [String: String] {
+		changedTags(from: file_tags, to: Dictionary(uniqueKeysWithValues: Self.fields.map { ($0, self[keyPath: $1]) }))
+	}
+
+	var changes_audio: Bool { is_split || trim_start > 0 || trim_end < duration - 0.01 }
+
+	var can_save_changes: Bool {
+		file != nil && !busy && !changes_audio && !trimmed(title).isEmpty && (new_cover != nil || !changed_tags.isEmpty)
+	}
+
+	private func fill(_ tags: [String: String]) {
+		for (key, field) in Self.fields {
+			if let value = tags[key] {
+				self[keyPath: field] = value
+			}
+		}
+	}
+
 	func open(_ url: URL) async {
+		guard !busy else {
+			return
+		}
 		stop()
-		removePreview()
+		removeTempFiles()
 		busy = true
 		status = "Opening \(url.lastPathComponent)…"
 		saved_file = nil
@@ -87,12 +132,19 @@ final class Editor {
 			let info = try await readAudioInfo(url)
 			file = url
 			duration = info.duration
-			title = info.tags["title"] ?? url.deletingPathExtension().lastPathComponent
-			artist = info.tags["artist"] ?? ""
-			album = info.tags["album"] ?? ""
-			album_artist = info.tags["album_artist"] ?? ""
-			genre = info.tags["genre"] ?? ""
-			track_number = info.tags["track"] ?? ""
+			file_tags = info.tags
+			for (key, field) in Self.fields {
+				self[keyPath: field] = info.tags[key] ?? ""
+			}
+			if title.isEmpty {
+				title = url.deletingPathExtension().lastPathComponent
+			}
+			has_video_thumbnail = info.has_video_thumbnail
+			album_choices = []
+			apple_album = nil
+			new_cover = nil
+			old_cover = info.has_cover ? try? await extractCover(of: url) : nil
+			temp_files += [old_cover].compactMap(\.self)
 			trim_start = 0
 			trim_end = duration
 			view_start = 0
@@ -124,20 +176,20 @@ final class Editor {
 		if status != 0 {
 			throw ShellError(message: "Could not prepare \(url.lastPathComponent) for playback")
 		}
-		preview_file = preview
+		temp_files.append(preview)
 		return try AVAudioPlayer(contentsOf: preview)
 	}
 
-	private func removePreview() {
-		if let preview_file {
-			try? FileManager.default.removeItem(at: preview_file)
+	private func removeTempFiles() {
+		for file in temp_files {
+			try? FileManager.default.removeItem(at: file)
 		}
-		preview_file = nil
+		temp_files = []
 	}
 
 	func close() {
 		stop()
-		removePreview()
+		removeTempFiles()
 		player = nil
 	}
 
@@ -339,6 +391,99 @@ final class Editor {
 		}
 	}
 
+	private var song: LibrarySong? {
+		file.map { LibrarySong(url: $0, duration: duration, tags: Dictionary(uniqueKeysWithValues: Self.fields.map { ($0, self[keyPath: $1]) })) }
+	}
+
+	func findDetails(replaces_thumbnail: Bool = true) async {
+		guard let song, !busy else {
+			return
+		}
+		busy = true
+		defer { busy = false }
+		status = "Finding details…"
+		do {
+			let match = try await find_match(song.whole_song ?? song.title, song.artist)
+			let albums = match?.albums ?? []
+			let album = await findAlbum(for: song, in: albums)
+			let found = newTags(for: song, genre: genres.matched(match?.genre ?? ""), album: album)
+			let found_cover = old_cover == nil || (replaces_thumbnail && has_video_thumbnail) ? album?.cover_url : nil
+			album_choices = albums
+			apple_album = album
+			fill(found)
+			new_cover = new_cover ?? found_cover
+			let has_found = !found.isEmpty || found_cover != nil
+			status = has_found ? "Found details, save to keep them" : albums.isEmpty ? "Found no details" : "Found nothing to fill, choose an album to replace the details"
+		} catch {
+			status = error.localizedDescription
+		}
+	}
+
+	func useAlbum(_ album: AppleAlbum?) {
+		apple_album = album
+		guard let album, var song else {
+			let album_keys = ["album", "album_artist", "date", "track", "disc"]
+			fill(Dictionary(uniqueKeysWithValues: album_keys.map { ($0, file_tags[$0] ?? "") }))
+			new_cover = nil
+			return
+		}
+		song.replaces_tags = true
+		fill(newTags(for: song, genre: "", album: album))
+		new_cover = album.cover_url ?? new_cover
+	}
+
+	func useCover(_ picture: URL) {
+		do {
+			let cover = try coverFile(Data(contentsOf: picture))
+			temp_files.append(cover)
+			new_cover = cover
+		} catch {
+			status = error.localizedDescription
+		}
+	}
+
+	private func newCoverFile() async throws -> URL? {
+		guard let new_cover, !new_cover.isFileURL else {
+			return new_cover
+		}
+		let cover = try await coverFile(fetch_cover(new_cover))
+		temp_files.append(cover)
+		return cover
+	}
+
+	// Returns whether the file changed
+	func saveChanges() async -> Bool {
+		guard let file, can_save_changes else {
+			return false
+		}
+		stop()
+		busy = true
+		defer { busy = false }
+		saved_file = nil
+		genre = genres.matched(genre)
+		let changed = changed_tags
+		status = "Saving…"
+		do {
+			let cover = try await newCoverFile()
+			try await setTags(changed, cover: cover, of: file)
+			genres.remember(genre)
+			file_tags.merge(changed) { $1 }
+			if let cover {
+				old_cover = cover
+				has_video_thumbnail = false
+			}
+			new_cover = nil
+			album_choices = []
+			apple_album = nil
+			saved_file = file
+			status = "Saved \(file.lastPathComponent)"
+			return true
+		} catch {
+			status = error.localizedDescription
+			return false
+		}
+	}
+
 	func save(to folder: URL) async {
 		guard let file else {
 			return
@@ -352,6 +497,7 @@ final class Editor {
 			let points = boundaries
 			let included = parts.indices.filter { parts[$0].include }
 			let ext = file.pathExtension
+			let cover = try await newCoverFile()
 			for (number, index) in included.enumerated() {
 				let part = parts[index]
 				status = "Saving \(number + 1) of \(included.count)…"
@@ -359,7 +505,7 @@ final class Editor {
 				let target = uniqueFile(in: folder, name: name, ext: ext)
 				let end = points[index + 1] < duration - 0.01 ? points[index + 1] : nil
 				let range: (Double, Double?)? = points[index] > 0 || end != nil ? (points[index], end) : nil
-				try await writeAudio(from: file, to: target, tags: tags(for: part, track: part_tracks[index], ext: ext), range: range, log: { _ in })
+				try await writeAudio(from: file, to: target, tags: tags(for: part, track: part_tracks[index], ext: ext), cover: cover, range: range, log: { _ in })
 				saved_file = target
 			}
 			genres.remember(genre)
@@ -372,7 +518,8 @@ final class Editor {
 
 	private func tags(for part: EditPart, track: String, ext: String) -> [(String, String)] {
 		guard is_split else {
-			return [("title", title), ("artist", artist), ("album", album), ("album_artist", album_artist), ("genre", genre), ("track", track_number)]
+			let old_artists = changed_tags.filter { $0.key == "artists" && ext != "m4a" }
+			return Self.fields.map { ($0, self[keyPath: $1]) } + old_artists.map { ($0, $1) }
 		}
 		var tags = [
 			("title", part.title),
@@ -380,6 +527,8 @@ final class Editor {
 			("album", parts_album),
 			("album_artist", parts_album_artist),
 			("genre", genre),
+			("date", year),
+			("disc", disc_number),
 			("track", part.track.isEmpty ? track : part.track),
 		]
 		// The source's ARTISTS lists every artist in the whole file, which is wrong for one part

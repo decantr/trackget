@@ -97,15 +97,8 @@ private func oggCoverFile(_ source: URL, cover: URL?) async throws -> URL? {
 	guard try await readAudioInfo(source).has_cover else {
 		return nil
 	}
-	let picture_file = base.appendingPathExtension("jpg")
+	let picture_file = try await extractCover(of: source)
 	defer { try? FileManager.default.removeItem(at: picture_file) }
-	let status = try await runProcess(
-		Tools.path("ffmpeg"),
-		["-nostdin", "-y", "-v", "error", "-i", source.path, "-map", "0:v:0", "-c", "copy", "-f", "image2", "-update", "1", picture_file.path]
-	)
-	guard status == 0 else {
-		throw ShellError(message: "Could not read the cover art of \(source.lastPathComponent)")
-	}
 	try oggCoverMetadata(Data(contentsOf: picture_file)).write(to: metadata_file, atomically: true, encoding: .utf8)
 	return metadata_file
 }

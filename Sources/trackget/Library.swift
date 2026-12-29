@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import Observation
 
 struct LibrarySong: Identifiable {
@@ -82,6 +82,18 @@ func newTags(for song: LibrarySong, genre: String, album: AppleAlbum?) -> [Strin
 		// The old numbers are wrong on another album, even when the right ones are unknown
 		return (song.isMissing(key) || replaces) && (!value.isEmpty || !old.isEmpty)
 	}
+}
+
+@MainActor
+func findAlbum(for song: LibrarySong, in albums: [AppleAlbum]) async -> AppleAlbum? {
+	if !song.isMissing("album") {
+		return matchingAlbum(named: song.tags["album"] ?? "", title: song.title, in: albums)
+	}
+	guard song.whole_song != nil || !fitsOnlyOtherRecording(song.duration, albums) else {
+		return nil
+	}
+	// The song can still get its genre when the model fails
+	return try? await originalAlbum(from: albums, videoTitle: song.file_name, title: song.whole_song ?? song.title, artist: song.artist)
 }
 
 func changedTags(from old: [String: String], to new: [String: String]) -> [String: String] {
@@ -206,17 +218,6 @@ final class Library {
 		}
 	}
 
-	private func findAlbum(for song: LibrarySong, in albums: [AppleAlbum]) async -> AppleAlbum? {
-		if !song.isMissing("album") {
-			return matchingAlbum(named: song.tags["album"] ?? "", title: song.title, in: albums)
-		}
-		guard song.whole_song != nil || !fitsOnlyOtherRecording(song.duration, albums) else {
-			return nil
-		}
-		// The song can still get its genre when the model fails
-		return try? await originalAlbum(from: albums, videoTitle: song.file_name, title: song.whole_song ?? song.title, artist: song.artist)
-	}
-
 	func useAlbum(_ album: AppleAlbum?, for song: LibrarySong) {
 		guard let index = songs.firstIndex(where: { $0.id == song.id }) else {
 			return
@@ -270,8 +271,7 @@ final class Library {
 					continue
 				}
 				genres.remember(info.tags["genre"] ?? "")
-				let needs_cover = !info.has_cover || (replaces_thumbnails && info.has_video_thumbnail)
-				songs.append(LibrarySong(url: file, duration: info.duration, tags: info.tags, has_video_thumbnail: info.has_video_thumbnail, needs_cover: needs_cover))
+				songs.append(song(file, info))
 			}
 			progress = Double(start + batch.count) / Double(files.count)
 			status = "Checked \(start + batch.count) of \(files.count) songs"
@@ -280,22 +280,16 @@ final class Library {
 			+ (unreadable > 0 ? ", \(unreadable) could not be read" : "")
 	}
 
-	func editTags(_ new: [String: String], of song: LibrarySong) async throws {
-		var tags = changedTags(from: song.tags, to: new)
-		guard !busy, !tags.isEmpty else {
+	func reload(_ file: URL) async {
+		guard let info = try? await readAudioInfo(file), let index = songs.firstIndex(where: { $0.url.resolvingSymlinksInPath() == file.resolvingSymlinksInPath() }) else {
 			return
 		}
-		tags["genre"] = tags["genre"].map(genres.matched)
-		busy = true
-		defer { busy = false }
-		try await setTags(tags, of: song.url)
-		genres.remember(tags["genre"] ?? "")
-		if let index = songs.firstIndex(where: { $0.id == song.id }) {
-			songs[index].tags.merge(tags) { $1 }
-			// The details were found with the old tags
-			forgetDetails(at: index)
-		}
-		status = "Changed \(song.url.lastPathComponent)"
+		songs[index] = song(songs[index].url, info)
+	}
+
+	private func song(_ file: URL, _ info: AudioInfo) -> LibrarySong {
+		let needs_cover = !info.has_cover || (replaces_thumbnails && info.has_video_thumbnail)
+		return LibrarySong(url: file, duration: info.duration, tags: info.tags, has_video_thumbnail: info.has_video_thumbnail, needs_cover: needs_cover)
 	}
 
 	func setGenre() async {
@@ -356,13 +350,7 @@ final class Library {
 		guard let url else {
 			return nil
 		}
-		let picture = try await fetch_cover(url)
-		guard NSImage(data: picture) != nil else {
-			throw ShellError(message: "Not changed, because the album cover is not a picture")
-		}
-		let file = FileManager.default.temporaryDirectory.appendingPathComponent("trackget-cover-\(UUID().uuidString).jpg")
-		try picture.write(to: file)
-		return file
+		return try await coverFile(fetch_cover(url))
 	}
 
 	private func finish(_ song: LibrarySong, with tags: [String: String], new_cover: Bool) {

@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 struct EditorView: View {
 	@Bindable var editor: Editor
+	let saved: (URL) -> Void
+	@AppStorage("replace_thumbnails") private var replace_thumbnails = true
 	@State private var drop_targeted = false
 	@State private var show_help = false
 	@AppStorage("output_folder") private var output_folder = defaultFolder().path
@@ -50,13 +52,27 @@ struct EditorView: View {
 					}
 
 					Section {
+						coverRow
 						TextField("Title", text: $editor.title)
 						TextField("Artist", text: $editor.artist)
 						GenreField(genre: $editor.genre, genres: editor.genres)
+						if !editor.album_choices.isEmpty {
+							AlbumPicker(label: "Album from Apple", name: editor.apple_album?.name ?? "", cover: nil, albums: editor.album_choices, chosen: editor.apple_album, choose: editor.useAlbum)
+						}
 						TextField("Album", text: $editor.album)
 						TextField("Album artist", text: $editor.album_artist)
+						TextField("Year", text: $editor.year)
 						if !editor.is_split {
 							TextField("Track number", text: $editor.track_number)
+						}
+						TextField("Disc number", text: $editor.disc_number)
+					} header: {
+						HStack {
+							Text("Details")
+							Spacer()
+							Button("Find Details") { Task { await editor.findDetails(replaces_thumbnail: replace_thumbnails) } }
+								.disabled(trimmed(editor.title).isEmpty || trimmed(editor.artist).isEmpty)
+								.help("Searches Apple's music catalogue by title and artist")
 						}
 					}
 
@@ -87,6 +103,18 @@ struct EditorView: View {
 					.background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
 					.padding(8)
 					.allowsHitTesting(false)
+			}
+		}
+	}
+
+	private var coverRow: some View {
+		LabeledContent("Cover") {
+			HStack {
+				AlbumCover(url: editor.cover, size: 64)
+				Button("Choose…", action: chooseCover)
+				if editor.new_cover != nil {
+					Button("Keep Old") { editor.new_cover = nil }
+				}
 			}
 		}
 	}
@@ -210,13 +238,36 @@ struct EditorView: View {
 			if editor.can_save && trimmed(editor.genre).isEmpty {
 				NoGenreWarning()
 			}
-			Button(editor.is_split ? "Save \(editor.parts.filter(\.include).count) Tracks" : "Save") {
+			Button(editor.is_split ? "Save \(editor.parts.filter(\.include).count) Tracks" : "Save as New File") {
 				Task { await editor.save(to: URL(fileURLWithPath: output_folder)) }
 			}
-			.keyboardShortcut(.defaultAction)
+			.keyboardShortcut(editor.changes_audio ? .defaultAction : nil)
 			.disabled(!editor.can_save)
+			.help("Saves to \(output_folder) and keeps this file as it is")
+			if !editor.changes_audio {
+				Button("Save", action: saveChanges)
+					.keyboardShortcut(.defaultAction)
+					.disabled(!editor.can_save_changes)
+					.help("Changes the tags and cover of this file")
+			}
 		}
 		.padding()
+	}
+
+	private func saveChanges() {
+		Task {
+			if let file = editor.file, await editor.saveChanges() {
+				saved(file)
+			}
+		}
+	}
+
+	private func chooseCover() {
+		let panel = NSOpenPanel()
+		panel.allowedContentTypes = [.image]
+		if panel.runModal() == .OK, let picture = panel.url {
+			editor.useCover(picture)
+		}
 	}
 
 	private func openFile() {

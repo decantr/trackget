@@ -23,18 +23,15 @@ struct ContentView: View {
 	var body: some View {
 		ZStack {
 			TabView(selection: $tab) {
-				DownloadView(model: model) { file in
-					tab = .edit
-					Task { await editor.open(file) }
-				}
+				DownloadView(model: model, can_edit: !editor.busy, edit: edit)
 				.tabItem { Text("Download") }
 				.tag(AppTab.download)
 
-				EditorView(editor: editor)
+				EditorView(editor: editor) { file in Task { await library.reload(file) } }
 					.tabItem { Text("Edit") }
 					.tag(AppTab.edit)
 
-				LibraryView(library: library)
+				LibraryView(library: library, can_edit: !editor.busy, edit: edit)
 					.tabItem { Text("Library") }
 					.tag(AppTab.library)
 			}
@@ -87,5 +84,10 @@ struct ContentView: View {
 			_ = await (ytdlp_check, app_check)
 		}
 		.onDisappear { editor.close() }
+	}
+
+	private func edit(_ file: URL) {
+		tab = .edit
+		Task { await editor.open(file) }
 	}
 }

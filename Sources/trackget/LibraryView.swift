@@ -2,10 +2,11 @@ import SwiftUI
 
 struct LibraryView: View {
 	@Bindable var library: Library
+	let can_edit: Bool
+	let edit: (URL) -> Void
 	@AppStorage("output_folder") private var output_folder = defaultFolder().path
 	@AppStorage("library_folder") private var library_folder = ""
 	@AppStorage("replace_thumbnails") private var replace_thumbnails = true
-	@State private var edited_song: LibrarySong?
 
 	private var all_selected: Bool { library.selected.count == library.shown.count }
 	private var folder: String { library_folder.isEmpty ? output_folder : library_folder }
@@ -63,9 +64,10 @@ struct LibraryView: View {
 					}
 					.width(18)
 					TableColumn("") { song in
-						Button("Edit") { edited_song = song }
+						Button("Edit") { edit(song.url) }
 							.buttonStyle(.bordered)
 							.controlSize(.small)
+							.disabled(!can_edit)
 							.accessibilityLabel("Edit tags of \(song.title)")
 					}
 					.width(46)
@@ -86,7 +88,6 @@ struct LibraryView: View {
 					}
 					.width(min: 140, ideal: 220)
 				}
-				.sheet(item: $edited_song) { TagSheet(song: $0, library: library) }
 				// A column header can only hold text
 				.overlay(alignment: .topLeading) {
 					Toggle("Select all songs", sources: library.shown.map(isSelected), isOn: \.self)

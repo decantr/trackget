@@ -3,6 +3,7 @@ import SwiftUI
 
 struct DownloadView: View {
 	@Bindable var model: Model
+	let can_edit: Bool
 	let edit: (URL) -> Void
 	@State private var show_more = false
 	@State private var show_log = false
@@ -30,7 +31,7 @@ struct DownloadView: View {
 					TextField("Artist", text: $model.artist)
 					GenreField(genre: $model.genre, genres: model.genres)
 					if !model.album_choices.isEmpty {
-						AlbumPicker(model: model)
+						AlbumPicker(name: model.album, cover: model.cover_url, albums: model.album_choices, chosen: model.apple_album) { model.useAlbum($0) }
 					}
 					ClickableDisclosure(title: "More details", is_expanded: $show_more) {
 						TextField("Album", text: $model.album)
@@ -158,6 +159,7 @@ struct DownloadView: View {
 					NSWorkspace.shared.activateFileViewerSelecting([saved_file])
 				}
 				Button("Edit") { edit(saved_file) }
+					.disabled(!can_edit)
 					.help("Trim or split this file in the Edit tab")
 			}
 			if model.can_download && trimmed(model.genre).isEmpty {

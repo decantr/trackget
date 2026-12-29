@@ -93,26 +93,32 @@ struct GenreFileTests {
 		#expect(info.has_cover)
 	}
 
-	@Test(arguments: ["opus", "m4a", "mp3", "flac"])
-	func editsTagsOfCompleteSong(ext: String) async throws {
+	@Test func listsCompleteSongsWhenAsked() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }
-		let tags = ["title=Old", "artist=Boston", "ARTISTS=Boston; Guest", "album=Debut", "album_artist=Boston", "date=1976", "track=1/8", "disc=1/2", "genre=Rock"]
-		let song = try await makeSong("song.\(ext)", tags: tags, in: folder)
+		_ = try await makeSong("song.mp3", tags: tags_without_genre + ["genre=Rock"], in: folder)
 		let library = Library(genres: emptyGenres())
 		await library.scan(folder)
 		#expect(library.shown.isEmpty)
-		library.lists_all = true
 		#expect(library.status.hasPrefix("0 of 1 songs"))
-		#expect(library.songs_to_search.isEmpty)
+		library.lists_all = true
+		#expect(library.shown.count == 1)
+	}
 
-		let new = ["title": "Näw", "artist": " Queen ", "album": "Debut", "track": "2/11", "disc": "", "genre": "rock"]
-		try await library.editTags(new, of: try #require(library.shown.first))
-		let info = try await readAudioInfo(song)
-		let keys = ["title", "artist", "artists", "album", "album_artist", "date", "track", "disc", "genre"]
-		#expect(keys.map { info.tags[$0] ?? "" } == ["Näw", "Queen", "", "Debut", "Boston", "1976", "2/11", "", "Rock"])
-		#expect(info.has_cover)
-		#expect(library.shown.map(\.title) == ["Näw"])
+	@Test func reloadsEditedSong() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.mp3", tags: ["title=Wrong", "artist=Boston"], in: folder)
+		let album = AppleAlbum(name: "Debut", artist: "Boston", release_date: "1976", track_number: "1/8", disc_count: 1)
+		let library = Library(genres: emptyGenres(), find_match: { _, artist in AppleMatch(artist: artist, genre: "Rock", albums: [album]) })
+		await library.scan(folder)
+		await findAllDetails(library)
+		#expect(library.shown[0].has_details)
+		try await setTags(["title": "Right"], of: song)
+		await library.reload(song)
+		#expect(library.shown.map(\.title) == ["Right"])
+		#expect(!library.shown[0].has_details)
+		#expect(!library.shown[0].was_searched)
 	}
 
 	@Test func applyClearsDetailsUnlessAnAlbumIsNeeded() async throws {
@@ -131,33 +137,6 @@ struct GenreFileTests {
 		#expect(library.songs.map { $0.tags["genre"] } == ["Rock", "Rock", nil])
 		#expect(library.songs.map(\.album_choices.count) == [0, 1, 1])
 		#expect(library.selection == [library.songs[2].id])
-	}
-
-	@Test func editForgetsDetailsOfTheOldTags() async throws {
-		let folder = try makeFolder()
-		defer { try? FileManager.default.removeItem(at: folder) }
-		_ = try await makeSong("song.mp3", tags: ["title=Wrong", "artist=Boston"], in: folder)
-		let album = AppleAlbum(name: "Debut", artist: "Boston", release_date: "1976", track_number: "1/8", disc_count: 1)
-		let library = Library(genres: emptyGenres(), find_match: { _, artist in AppleMatch(artist: artist, genre: "Rock", albums: [album]) })
-		await library.scan(folder)
-		await findAllDetails(library)
-		#expect(library.selection.count == 1)
-		try await library.editTags(["title": "Right"], of: library.shown[0])
-		#expect(!library.shown[0].has_details)
-		#expect(!library.shown[0].was_searched)
-		#expect(library.songs_to_search.map(\.title) == ["Right"])
-		#expect(!library.busy)
-	}
-
-	@Test func editThatFailsKeepsTheSong() async throws {
-		let folder = try makeFolder()
-		defer { try? FileManager.default.removeItem(at: folder) }
-		_ = try await makeSong("song.flac", tags: ["title=Old", "artist=A", "genre=Rock;Pop"], in: folder)
-		let library = Library(genres: emptyGenres())
-		await library.scan(folder)
-		await #expect(throws: ShellError.self) { try await library.editTags(["title": "New"], of: library.shown[0]) }
-		#expect(library.shown.map(\.title) == ["Old"])
-		#expect(!library.busy)
 	}
 
 	@Test(arguments: ["opus", "m4a", "mp3", "flac"])
