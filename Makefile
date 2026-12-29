@@ -8,6 +8,7 @@ XCODE_DIR = $(shell [ -d /Applications/Xcode.app ] && echo /Applications/Xcode.a
 
 .PHONY: bootstrap build test test-tools lint icon app zip run install deploy clean
 
+# Needs mise (https://mise.jdx.dev)
 bootstrap:
 	mise install
 	swift package resolve
@@ -18,9 +19,11 @@ build:
 test:
 	$(if $(XCODE_DIR),DEVELOPER_DIR=$(XCODE_DIR)) swift test
 
+# The tests need the ffmpeg that the app installs on its first launch; this installs it without the app
 test-tools:
 	INSTALL_TOOLS=1 $(if $(XCODE_DIR),DEVELOPER_DIR=$(XCODE_DIR)) swift test --filter installsTestTools
 
+# Checks the GitHub workflows only
 lint:
 	actionlint
 

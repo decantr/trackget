@@ -60,7 +60,7 @@ private func leadingNumber(_ text: String?) -> Int? {
 	text?.split(separator: "/").first.flatMap { Int(trimmed(String($0))) }
 }
 
-// Tags that the file already has stay, unless the user chose the album
+// Existing tags can be the user's own work, so only an album chosen by hand replaces them, and never the genre
 func newTags(for song: LibrarySong, genre: String, album: AppleAlbum?) -> [String: String] {
 	var found = ["genre": genre]
 	if let album {
