@@ -1,6 +1,6 @@
 import Foundation
 
-private let mp3_frames = [("album", "TALB"), ("album_artist", "TPE2"), ("genre", "TCON"), ("track", "TRCK"), ("disc", "TPOS")]
+private let mp3_frames = [("title", "TIT2"), ("artist", "TPE1"), ("album", "TALB"), ("album_artist", "TPE2"), ("genre", "TCON"), ("track", "TRCK"), ("disc", "TPOS")]
 
 // ffmpeg drops MP3 ratings and turns lyrics and comments into plain text tags, so this changes only the frames of the given tags
 func mp3WithTags(_ file: Data, tags: [String: String], cover: Data? = nil) throws -> Data {
@@ -36,7 +36,8 @@ func mp3WithTags(_ file: Data, tags: [String: String], cover: Data? = nil) throw
 		guard id.allSatisfy({ (65...90).contains($0) || (48...57).contains($0) }), end <= tag_end else {
 			throw ShellError(message: "Not changed, because the ID3 tag is damaged")
 		}
-		if !replaced.contains(String(decoding: id, as: UTF8.self)) {
+		let is_old_artists = tags["artists"] != nil && id.elementsEqual("TXXX".utf8) && userTextName(bytes[position + header_size..<end]).uppercased() == "ARTISTS"
+		if !is_old_artists, !replaced.contains(String(decoding: id, as: UTF8.self)) {
 			frames += bytes[position..<end]
 		}
 		position = end
@@ -45,6 +46,16 @@ func mp3WithTags(_ file: Data, tags: [String: String], cover: Data? = nil) throw
 		throw ShellError(message: "Not changed, because the ID3 tag is damaged")
 	}
 	return Data(id3Tag(version: version, frames: frames + newFrames(tags, cover: cover, version: version), at_least: old_size)) + file.dropFirst(tag_end)
+}
+
+// The first byte of a TXXX frame gives the encoding, and its name ends with a zero character
+private func userTextName(_ body: ArraySlice<UInt8>) -> String {
+	let text = Array(body.dropFirst())
+	guard [1, 2].contains(body.first) else {
+		return String(decoding: text.prefix { $0 != 0 }, as: UTF8.self)
+	}
+	let end = stride(from: 0, to: text.count - 1, by: 2).first { text[$0] == 0 && text[$0 + 1] == 0 } ?? text.count
+	return String(bytes: text[..<end], encoding: .utf16) ?? ""
 }
 
 private func id3Tag(version: UInt8, frames: [UInt8], at_least old_size: Int) -> [UInt8] {

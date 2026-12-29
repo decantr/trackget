@@ -5,38 +5,70 @@ struct LibraryView: View {
 	@AppStorage("output_folder") private var output_folder = defaultFolder().path
 	@AppStorage("library_folder") private var library_folder = ""
 	@AppStorage("replace_thumbnails") private var replace_thumbnails = true
+	@State private var edited_song: LibrarySong?
 
-	private var all_selected: Bool { library.selection.count == library.songs.count }
+	private var all_selected: Bool { library.selected.count == library.shown.count }
 	private var folder: String { library_folder.isEmpty ? output_folder : library_folder }
 
 	var body: some View {
 		VStack(spacing: 0) {
 			HStack {
-				Text(folder)
-					.lineLimit(1)
-					.truncationMode(.head)
-				Spacer()
-				Toggle("Replace video thumbnails", isOn: $replace_thumbnails)
-					.help("Also lists songs with a wide cover, so an album cover can replace it. Search again after a change.")
-				Button("Choose…", action: chooseFolder)
-				Button("Find Songs with Missing Tags") {
-					Task { await library.scan(URL(fileURLWithPath: folder), replace_thumbnails: replace_thumbnails) }
+				Button(action: chooseFolder) {
+					HStack {
+						Image(systemName: "folder")
+						Text(folder)
+							.lineLimit(1)
+							.truncationMode(.head)
+						Spacer(minLength: 0)
+						Image(systemName: "chevron.up.chevron.down")
+							.foregroundStyle(.secondary)
+					}
 				}
+				.help("Choose another folder")
+				Button("Find Songs", action: findSongs)
 			}
 			.padding()
 			.disabled(library.busy)
 
-			if library.songs.isEmpty {
-				ContentUnavailableView("No songs to tag", systemImage: "music.note.list", description: Text("Songs with missing tags are listed here after a search."))
-					.frame(maxWidth: .infinity, maxHeight: .infinity)
+			if !library.songs.isEmpty {
+				HStack {
+					Picker("Songs", selection: $library.lists_all) {
+						Text("Missing Tags (\(library.songs.count { !$0.missing.isEmpty }))").tag(false)
+						Text("All Songs (\(library.songs.count))").tag(true)
+					}
+					.pickerStyle(.segmented)
+					.labelsHidden()
+					.fixedSize()
+					Spacer()
+					Toggle("Replace video thumbnails", isOn: $replace_thumbnails)
+						.help("Counts a wide cover as missing, so an album cover can replace it")
+				}
+				.padding([.horizontal, .bottom])
+				.disabled(library.busy)
+			}
+
+			if library.shown.isEmpty {
+				ContentUnavailableView(
+					library.songs.isEmpty ? "No songs" : "No missing tags",
+					systemImage: "music.note.list",
+					description: Text(library.songs.isEmpty ? "Find the songs in this folder to fill or edit their tags." : "Choose All Songs to edit the others.")
+				)
+				.frame(maxWidth: .infinity, maxHeight: .infinity)
 			} else {
-				Table(library.songs) {
+				Table(library.shown) {
 					TableColumn("") { song in
 						Toggle("Select \(song.title)", isOn: isSelected(song))
 							.toggleStyle(.checkbox)
 							.labelsHidden()
 					}
 					.width(18)
+					TableColumn("") { song in
+						Button("Edit") { edited_song = song }
+							.buttonStyle(.bordered)
+							.controlSize(.small)
+							.accessibilityLabel("Edit tags of \(song.title)")
+					}
+					.width(46)
 					TableColumn("Title") { song in
 						Text(song.title).help(song.url.lastPathComponent)
 					}
@@ -54,9 +86,10 @@ struct LibraryView: View {
 					}
 					.width(min: 140, ideal: 220)
 				}
+				.sheet(item: $edited_song) { TagSheet(song: $0, library: library) }
 				// A column header can only hold text
 				.overlay(alignment: .topLeading) {
-					Toggle("Select all songs", sources: library.songs.map(isSelected), isOn: \.self)
+					Toggle("Select all songs", sources: library.shown.map(isSelected), isOn: \.self)
 						.toggleStyle(.checkbox)
 						.labelsHidden()
 						.help("Select all songs")
@@ -67,11 +100,11 @@ struct LibraryView: View {
 				HStack {
 					GenreField(genre: $library.genre, genres: library.genres)
 						.textFieldStyle(.roundedBorder)
-					Button("Find Details (\(library.songs_to_search.count))") { Task { await library.findDetails() } }
+					Button(library.songs_to_search.isEmpty ? "Find Details" : "Find Details (\(library.songs_to_search.count))") { Task { await library.findDetails() } }
 						.disabled(library.songs_to_search.isEmpty)
-						.help("Searches Apple's music catalogue for the selected songs, or for all songs if none is selected")
+						.help("Searches Apple's music catalogue for the selected songs")
 					Button(all_selected ? "Select None" : "Select All") {
-						library.selection = all_selected ? [] : Set(library.songs.map(\.id))
+						library.selection = all_selected ? [] : Set(library.shown.map(\.id))
 					}
 				}
 				.padding([.horizontal, .top])
@@ -79,6 +112,7 @@ struct LibraryView: View {
 			}
 			footer
 		}
+		.onChange(of: replace_thumbnails, initial: true) { library.replaces_thumbnails = replace_thumbnails }
 	}
 
 	private var footer: some View {
@@ -120,6 +154,10 @@ struct LibraryView: View {
 				library.selection.remove(song.id)
 			}
 		}
+	}
+
+	private func findSongs() {
+		Task { await library.scan(URL(fileURLWithPath: folder)) }
 	}
 
 	private func chooseFolder() {

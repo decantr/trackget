@@ -63,6 +63,18 @@ struct Mp3TagsTests {
 		#expect(result == file(version: 3, frames: kept, padding: track.count))
 	}
 
+	@Test(arguments: [
+		[0] + Array("ARTISTS".utf8) + [0] + Array("A; B".utf8),
+		[1, 0xFF, 0xFE] + "ARTISTS".utf8.flatMap { [$0, 0] } + [0, 0, 0xFF, 0xFE, 65, 0],
+	] as [[UInt8]])
+	func removesOnlyTheOldArtists(artists: [UInt8]) throws {
+		let sort_name = frame("TXXX", [0] + "ARTISTSORT".utf8 + [0] + "A".utf8)
+		let old = frame("TXXX", artists)
+		let source = file(version: 3, frames: old + sort_name + kept, padding: 0)
+		#expect(try mp3WithTags(source, tags: ["artists": ""]) == file(version: 3, frames: sort_name + kept, padding: old.count))
+		#expect(try mp3WithTags(source, tags: [:]) == source)
+	}
+
 	@Test func growsTagWithoutRoom() throws {
 		let result = try mp3WithTags(file(version: 3, frames: kept, padding: 0), tags: ["genre": "Rock"])
 		#expect(result == file(version: 3, frames: kept + frame("TCON", [0] + "Rock".utf8), padding: 1024))

@@ -117,21 +117,18 @@ struct LibrarySearchTests {
 
 	private let rock = AppleMatch(artist: "Boston", genre: "Rock")
 
-	@Test func selectsSongsWithDetails() async {
+	@Test func appliesOnlySongsWithDetails() async {
 		let library = library { title, _ in title == "Two" ? nil : rock }
-		await library.findDetails()
+		await findAllDetails(library)
 		#expect(genres(library) == ["Rock", "", "Rock"])
-		#expect(library.selection == Set([library.songs[0].id, library.songs[2].id]))
 		#expect(!library.busy)
-
-		library.selection = Set(library.songs.map(\.id))
 		#expect(library.selected_details.map(\.title) == ["One", "Three"])
 	}
 
 	@Test func suggestsKnownSpelling() async {
 		let library = library { _, _ in AppleMatch(artist: "Boston", genre: "Hip Hop") }
 		library.genres.remember("Hip-Hop")
-		await library.findDetails()
+		await findAllDetails(library)
 		#expect(genres(library) == ["Hip-Hop", "Hip-Hop", "Hip-Hop"])
 	}
 
@@ -142,7 +139,7 @@ struct LibrarySearchTests {
 			}
 			return rock
 		}
-		await library.findDetails()
+		await findAllDetails(library)
 		#expect(genres(library) == ["Rock", "", ""])
 		#expect(library.status.contains("403"))
 		#expect(!library.busy)
@@ -158,9 +155,9 @@ struct LibrarySearchTests {
 			}
 			return rock
 		}
-		await library.findDetails()
+		await findAllDetails(library)
 		#expect(genres(library) == ["Rock", "", ""])
-		#expect(library.selection == [library.songs[0].id])
+		#expect(library.selection == Set(library.songs.map(\.id)))
 
 		await library.findDetails()
 		#expect(genres(library) == ["Rock", "Rock", "Rock"])
@@ -178,7 +175,7 @@ struct LibrarySearchTests {
 		}
 		library.selection = [library.songs[0].id, library.songs[2].id]
 		await library.findDetails()
-		#expect(library.selection == [library.songs[2].id])
+		#expect(library.selection == [library.songs[0].id, library.songs[2].id])
 		#expect(library.status.contains("0 of 2"))
 		await library.findDetails()
 		#expect(searched == ["One", "Three"])
@@ -186,8 +183,8 @@ struct LibrarySearchTests {
 
 	@Test func stopsWhileItWaitsForTheLimit() async {
 		let library = library(limit: SearchLimit(count: 1, window: .seconds(60))) { _, _ in rock }
-		let search = Task { await library.findDetails() }
-		while !library.status.contains("next search") && library.selection.isEmpty {
+		let search = Task { await findAllDetails(library) }
+		while !library.status.contains("next search") && !library.status.hasPrefix("Found") {
 			await Task.yield()
 		}
 		library.stopSearching()
@@ -206,7 +203,7 @@ struct LibrarySearchTests {
 			song(["title": "Dreams", "artist": "Fleetwood Mac", "album": "Rumours (Live)"], file: "live album"),
 			song(["title": "Dreams", "artist": "Fleetwood Mac", "album": "Tusk"], file: "other album"),
 		]
-		await library.findDetails()
+		await findAllDetails(library)
 		#expect(library.songs.map { $0.new_tags["album"] } == ["Rumours", nil, nil, nil, nil])
 		#expect(library.songs.map { $0.new_tags["track"] } == ["2/11", nil, nil, "1", nil])
 	}
@@ -223,11 +220,10 @@ struct LibrarySearchTests {
 			song(["title": "Dreams (Live)", "artist": "Fleetwood Mac"], file: "one"),
 			song(["title": "Dreams", "artist": "Fleetwood Mac", "album": "Rumours (Remastered)", "track": "2/11"], file: "two"),
 		]
-		await library.findDetails()
-		#expect(library.songs.map { $0.album_choices.map(\.name) } == [["Rumours", "Rumours (Live)", "Tusk"], ["Rumours", "Rumours (Live)"]])
+		await findAllDetails(library)
+		#expect(library.songs.map { $0.album_choices.map(\.name) } == [["Rumours", "Rumours (Live)", "Tusk"], ["Rumours", "Rumours (Live)", "Tusk"]])
 		#expect(library.songs.map(\.needs_album_choice) == [true, false])
 		#expect(library.songs[1].album_summary == "by Fleetwood Mac, 1977, disc 1/1")
-		#expect(library.selection == [library.songs[1].id])
 		#expect(library.status.contains("choose an album for 1"))
 
 		library.useAlbum(tusk, for: library.songs[0])
@@ -237,6 +233,7 @@ struct LibrarySearchTests {
 		#expect(library.songs[0].new_tags.isEmpty)
 		#expect(library.selection == [library.songs[1].id])
 
+		library.selection = []
 		await library.findDetails()
 		#expect(searches == 2)
 	}
@@ -253,11 +250,61 @@ struct LibrarySearchTests {
 		#expect(library.status.contains("1 of 1"))
 		#expect(library.selection == [library.songs[1].id])
 
-		library.selection = []
+		library.selection = Set(library.songs.map(\.id))
 		await library.findDetails()
 		#expect(searched == ["Two", "One", "Three"])
-		#expect(library.selection == [library.songs[0].id, library.songs[2].id])
+		library.selection = []
 		#expect(library.songs_to_search.isEmpty)
+		await library.findDetails()
+		#expect(searched.count == 3)
+	}
+
+	@Test func searchesTickedSongAgainAndNoOther() async {
+		var searched: [String] = []
+		let tusk = AppleAlbum(name: "Tusk", artist: "Fleetwood Mac", release_date: "1979", track_number: "3/20", disc_count: 1, disc_number: "1/1", cover_url: URL(string: "https://a.example/tusk.jpg"))
+		let library = library { title, artist in
+			searched.append(title)
+			return AppleMatch(artist: artist, genre: "Pop", albums: [tusk])
+		}
+		let tags = ["title": "Sara", "artist": "Fleetwood Mac", "genre": "Rock", "album": "Wrong", "album_artist": "Fleetwood Mac", "date": "2004", "track": "9", "disc": "2/2"]
+		library.songs.append(song(tags, file: "complete"))
+		library.lists_all = true
+		library.selection = [library.songs[3].id]
+		await library.findDetails()
+		await library.findDetails()
+		#expect(searched == ["Sara", "Sara"])
+		#expect(library.selection == [library.songs[3].id])
+		#expect(library.songs[3].new_tags.isEmpty)
+		#expect(library.status.contains("choose an album for 1"))
+
+		library.useAlbum(tusk, for: library.songs[3])
+		#expect(library.songs[3].new_tags == ["album": "Tusk", "date": "1979", "track": "3/20", "disc": "1/1"])
+		#expect(library.songs[3].new_cover == tusk.cover_url)
+		var applied = library.songs[3]
+		applied.tags.merge(applied.new_tags) { $1 }
+		#expect(!applied.has_details)
+		await library.findDetails()
+		#expect(!library.songs[3].has_details)
+	}
+
+	@Test func leavesHiddenSongsAlone() async {
+		let library = library { _, _ in rock }
+		library.songs[0].tags = ["title": "One", "genre": "Pop", "album": "A", "album_artist": "A", "date": "1976", "track": "1"]
+		library.selection = [library.songs[0].id]
+		#expect(library.shown.map(\.title) == ["Two", "Three"])
+		#expect(library.songs_to_search.isEmpty)
+		library.lists_all = true
+		#expect(library.songs_to_search.map(\.title) == ["One"])
+	}
+
+	@Test func countsThumbnailsAsMissingOnlyWhenAsked() {
+		let library = library { _, _ in nil }
+		library.songs[0].has_video_thumbnail = true
+		library.songs[1].needs_cover = true
+		library.replaces_thumbnails = false
+		#expect(library.songs.map(\.needs_cover) == [false, true, false])
+		library.replaces_thumbnails = true
+		#expect(library.songs.map(\.needs_cover) == [true, true, false])
 	}
 
 	@Test func searchesPartByTheWholeSong() async {
@@ -268,7 +315,7 @@ struct LibrarySearchTests {
 			return AppleMatch(artist: "Fleetwood Mac", genre: nil, albums: [rumours, live])
 		}
 		library.songs = [song(["title": "Long Time", "artist": "Fleetwood Mac", "album": "Foreplay / Long Time", "track": "2/2"])]
-		await library.findDetails()
+		await findAllDetails(library)
 		#expect(searched == ["Foreplay / Long Time"])
 		#expect(library.songs[0].new_tags["album"] == "Rumours")
 		#expect(library.songs[0].new_tags["track"] == "2/11")

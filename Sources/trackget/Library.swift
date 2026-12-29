@@ -5,7 +5,11 @@ struct LibrarySong: Identifiable {
 	let url: URL
 	let duration: Double
 	var tags: [String: String]
+	var has_video_thumbnail = false
 	var needs_cover = false
+	var was_searched = false
+	// An album chosen by hand replaces the old details, one that was found only fills gaps
+	var replaces_tags = false
 	var found_genre = ""
 	var album_choices: [AppleAlbum] = []
 	var chosen_album: AppleAlbum?
@@ -15,7 +19,7 @@ struct LibrarySong: Identifiable {
 	var title: String { tags["title"] ?? file_name }
 	var artist: String { tags["artist"] ?? "" }
 	var new_tags: [String: String] { newTags(for: self, genre: found_genre, album: chosen_album) }
-	var new_cover: URL? { needs_cover ? chosen_album?.cover_url : nil }
+	var new_cover: URL? { needs_cover || (replaces_tags && new_tags["album"] != nil) ? chosen_album?.cover_url : nil }
 	var has_details: Bool { !new_tags.isEmpty || new_cover != nil }
 	var new_genre: String { new_tags["genre"] ?? "" }
 	// Only what will be written, so a tag that stays is not shown
@@ -56,7 +60,7 @@ private func leadingNumber(_ text: String?) -> Int? {
 	text?.split(separator: "/").first.flatMap { Int(trimmed(String($0))) }
 }
 
-// Tags that the file already has always stay
+// Tags that the file already has stay, unless the user chose the album
 func newTags(for song: LibrarySong, genre: String, album: AppleAlbum?) -> [String: String] {
 	var found = ["genre": genre]
 	if let album {
@@ -65,24 +69,42 @@ func newTags(for song: LibrarySong, genre: String, album: AppleAlbum?) -> [Strin
 			"track": album.track(ofPart: song.title), "disc": album.disc_number,
 		]) { $1 }
 		// Another track or disc number means another edition
-		if !song.isMissing("track"), leadingNumber(song.tags["track"]) != leadingNumber(album.track_number) {
+		if !song.replaces_tags, !song.isMissing("track"), leadingNumber(song.tags["track"]) != leadingNumber(album.track_number) {
 			found["disc"] = nil
 		}
-		if !song.isMissing("disc"), !album.disc_number.isEmpty, leadingNumber(song.tags["disc"]) != leadingNumber(album.disc_number) {
+		if !song.replaces_tags, !song.isMissing("disc"), !album.disc_number.isEmpty, leadingNumber(song.tags["disc"]) != leadingNumber(album.disc_number) {
 			found["track"] = nil
 		}
 	}
 	return found.filter { key, value in
-		// The numbers of an old split are wrong on the real album, even when the right ones are unknown
-		let clears_old_value = !trimmed(song.tags[key] ?? "").isEmpty
-		return song.isMissing(key) && (!value.isEmpty || clears_old_value)
+		let old = trimmed(song.tags[key] ?? "")
+		let replaces = song.replaces_tags && key != "genre" && value != old
+		// The old numbers are wrong on another album, even when the right ones are unknown
+		return (song.isMissing(key) || replaces) && (!value.isEmpty || !old.isEmpty)
 	}
+}
+
+func changedTags(from old: [String: String], to new: [String: String]) -> [String: String] {
+	var changed = new.mapValues(trimmed).filter { $0.value != trimmed(old[$0.key] ?? "") }
+	// ARTISTS lists every artist of the song, so it is wrong after a new artist
+	if changed["artist"] != nil, old["artists"] != nil {
+		changed["artists"] = ""
+	}
+	return changed
 }
 
 @MainActor
 @Observable
 final class Library {
 	var songs: [LibrarySong] = []
+	var lists_all = false
+	var replaces_thumbnails = true {
+		didSet {
+			for index in songs.indices where songs[index].has_video_thumbnail {
+				songs[index].needs_cover = replaces_thumbnails
+			}
+		}
+	}
 	var selection: Set<URL> = []
 	var genre = ""
 	var busy = false
@@ -108,21 +130,23 @@ final class Library {
 		self.fetch_cover = fetch_cover
 	}
 
-	var selected_without_genre: [LibrarySong] {
-		songs.filter { selection.contains($0.id) && $0.isMissing("genre") }
+	var shown: [LibrarySong] {
+		lists_all ? songs : songs.filter { !$0.missing.isEmpty || $0.has_details }
 	}
+
+	// A hidden song can still be selected, but nothing should happen to it unseen
+	var selected: [LibrarySong] { shown.filter { selection.contains($0.id) } }
+
+	var selected_without_genre: [LibrarySong] { selected.filter { $0.isMissing("genre") } }
 
 	var can_set_genre: Bool { !busy && !selected_without_genre.isEmpty && !trimmed(genre).isEmpty }
 
-	var selected_details: [LibrarySong] {
-		songs.filter { selection.contains($0.id) && $0.has_details }
-	}
+	var selected_details: [LibrarySong] { selected.filter(\.has_details) }
 
-	// The selected songs, or all songs when the selection has nothing left to search
+	// Songs can be searched again, but after a stop the rest of them comes first
 	var songs_to_search: [LibrarySong] {
-		let waiting = songs.filter { !$0.has_details && $0.album_choices.isEmpty }
-		let selected = waiting.filter { selection.contains($0.id) }
-		return selected.isEmpty ? waiting : selected
+		let unsearched = selected.filter { !$0.was_searched }
+		return unsearched.isEmpty ? selected : unsearched
 	}
 
 	func findDetails() async {
@@ -133,10 +157,7 @@ final class Library {
 		busy = true
 		searching = true
 		stop_requested = false
-		let chosen = selection
-		var unsearched = Set(waiting.map(\.id))
-		let searched = chosen.union(unsearched)
-		selection = []
+		var searched: Set<URL> = []
 		var failure: String?
 		for (checked, song) in waiting.enumerated() {
 			progress = Double(checked) / Double(waiting.count)
@@ -147,22 +168,25 @@ final class Library {
 			status = "Finding details \(checked + 1) of \(waiting.count)…"
 			limit.record(at: .now)
 			do {
-				if let match = try await find_match(song.whole_song ?? song.title, song.artist), let index = songs.firstIndex(where: { $0.id == song.id }) {
-					songs[index].found_genre = genres.matched(match.genre ?? "")
-					songs[index].album_choices = song.isMissing("album") ? match.albums : editions(of: song.tags["album"] ?? "", in: match.albums)
-					songs[index].chosen_album = await findAlbum(for: song, in: match.albums)
+				let match = try await find_match(song.whole_song ?? song.title, song.artist)
+				let album = await findAlbum(for: song, in: match?.albums ?? [])
+				if let index = songs.firstIndex(where: { $0.id == song.id }) {
+					songs[index].found_genre = genres.matched(match?.genre ?? "")
+					songs[index].album_choices = match?.albums ?? []
+					songs[index].chosen_album = album
+					songs[index].replaces_tags = false
+					songs[index].was_searched = true
 				}
-				unsearched.remove(song.id)
+				searched.insert(song.id)
 			} catch {
 				failure = error.localizedDescription
 				break
 			}
 		}
-		selection = Set(songs.filter { $0.has_details && searched.contains($0.id) }.map(\.id))
-		let undecided = songs.count(where: \.needs_album_choice)
-		let found = waiting.count { selection.contains($0.id) }
-		selection.formUnion(unsearched.intersection(chosen))
-		status = "Found details for \(found) of \(waiting.count) songs"
+		let results = songs.filter { searched.contains($0.id) }
+		let found = results.filter(\.has_details)
+		let undecided = results.count { $0.needs_album_choice || (!$0.has_details && !$0.album_choices.isEmpty) }
+		status = "Found details for \(found.count) of \(waiting.count) songs"
 			+ (undecided > 0 ? ", choose an album for \(undecided)" : "")
 			+ (failure.map { ". Stopped: \($0)" } ?? "")
 		progress = nil
@@ -198,6 +222,7 @@ final class Library {
 			return
 		}
 		songs[index].chosen_album = album
+		songs[index].replaces_tags = album != nil
 		if songs[index].has_details {
 			selection.insert(song.id)
 		} else {
@@ -210,7 +235,7 @@ final class Library {
 		status = "Stopping…"
 	}
 
-	func scan(_ folder: URL, replace_thumbnails: Bool = true) async {
+	func scan(_ folder: URL) async {
 		busy = true
 		progress = nil
 		songs = []
@@ -245,17 +270,32 @@ final class Library {
 					continue
 				}
 				genres.remember(info.tags["genre"] ?? "")
-				let needs_cover = !info.has_cover || (replace_thumbnails && info.has_video_thumbnail)
-				let song = LibrarySong(url: file, duration: info.duration, tags: info.tags, needs_cover: needs_cover)
-				if !song.missing.isEmpty {
-					songs.append(song)
-				}
+				let needs_cover = !info.has_cover || (replaces_thumbnails && info.has_video_thumbnail)
+				songs.append(LibrarySong(url: file, duration: info.duration, tags: info.tags, has_video_thumbnail: info.has_video_thumbnail, needs_cover: needs_cover))
 			}
 			progress = Double(start + batch.count) / Double(files.count)
 			status = "Checked \(start + batch.count) of \(files.count) songs"
 		}
-		status = "\(songs.count) of \(files.count - unreadable) songs have missing tags or covers"
+		status = "\(songs.count { !$0.missing.isEmpty }) of \(files.count - unreadable) songs have missing tags or covers"
 			+ (unreadable > 0 ? ", \(unreadable) could not be read" : "")
+	}
+
+	func editTags(_ new: [String: String], of song: LibrarySong) async throws {
+		var tags = changedTags(from: song.tags, to: new)
+		guard !busy, !tags.isEmpty else {
+			return
+		}
+		tags["genre"] = tags["genre"].map(genres.matched)
+		busy = true
+		defer { busy = false }
+		try await setTags(tags, of: song.url)
+		genres.remember(tags["genre"] ?? "")
+		if let index = songs.firstIndex(where: { $0.id == song.id }) {
+			songs[index].tags.merge(tags) { $1 }
+			// The details were found with the old tags
+			forgetDetails(at: index)
+		}
+		status = "Changed \(song.url.lastPathComponent)"
 	}
 
 	func setGenre() async {
@@ -270,12 +310,24 @@ final class Library {
 		guard !busy else {
 			return
 		}
+		let applied = Set(selected_details.map(\.id))
 		await tag(selected_details.map { song in
 			var tags = song.new_tags
 			// A genre learned since the search can have another spelling
 			tags["genre"] = tags["genre"].map(genres.matched)
 			return (song, tags, song.new_cover)
 		})
+		for index in songs.indices where applied.contains(songs[index].id) && !songs[index].has_details && !songs[index].needs_album_choice {
+			forgetDetails(at: index)
+		}
+	}
+
+	private func forgetDetails(at index: Int) {
+		songs[index].found_genre = ""
+		songs[index].album_choices = []
+		songs[index].chosen_album = nil
+		songs[index].replaces_tags = false
+		songs[index].was_searched = false
 	}
 
 	private func tag(_ chosen: [(LibrarySong, [String: String], URL?)]) async {
@@ -321,13 +373,10 @@ final class Library {
 		songs[index].tags.merge(tags) { $1 }
 		if new_cover {
 			songs[index].needs_cover = false
+			songs[index].has_video_thumbnail = false
 		}
-		guard !songs[index].has_details else {
-			return
-		}
-		selection.remove(song.id)
-		if songs[index].missing.isEmpty {
-			songs.remove(at: index)
+		if !songs[index].has_details {
+			selection.remove(song.id)
 		}
 	}
 }

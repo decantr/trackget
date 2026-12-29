@@ -9,6 +9,12 @@ func makeFolder() throws -> URL {
 }
 
 @MainActor
+func findAllDetails(_ library: Library) async {
+	library.selection = Set(library.shown.map(\.id))
+	await library.findDetails()
+}
+
+@MainActor
 func runFfmpeg(_ arguments: [String]) async throws {
 	#expect(try await runProcess(Tools.path("ffmpeg"), ["-nostdin", "-y", "-v", "error"] + arguments) == 0)
 }
