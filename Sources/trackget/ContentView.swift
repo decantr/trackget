@@ -2,8 +2,8 @@ import SwiftUI
 
 enum AppTab: Hashable {
 	case download
-	case edit
 	case library
+	case edit
 }
 
 struct ContentView: View {
@@ -24,16 +24,16 @@ struct ContentView: View {
 		ZStack {
 			TabView(selection: $tab) {
 				DownloadView(model: model, can_edit: !editor.busy, edit: edit)
-				.tabItem { Text("Download") }
-				.tag(AppTab.download)
-
-				EditorView(editor: editor) { file in Task { await library.reload(file) } }
-					.tabItem { Text("Edit") }
-					.tag(AppTab.edit)
+					.tabItem { Text("Download") }
+					.tag(AppTab.download)
 
 				LibraryView(library: library, can_edit: !editor.busy, edit: edit)
 					.tabItem { Text("Library") }
 					.tag(AppTab.library)
+
+				EditorView(editor: editor) { file in Task { await library.reload(file) } }
+					.tabItem { Text("Edit") }
+					.tag(AppTab.edit)
 			}
 			.opacity(show_settings ? 0 : 1)
 			// Otherwise Return would press Download behind the settings
