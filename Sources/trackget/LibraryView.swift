@@ -4,7 +4,6 @@ struct LibraryView: View {
 	@Bindable var library: Library
 	let can_edit: Bool
 	let edit: (URL) -> Void
-	let converted: ([URL: URL]) -> Void
 	@AppStorage("output_folder") private var output_folder = defaultFolder().path
 	@AppStorage("library_folder") private var library_folder = ""
 	@AppStorage("replace_thumbnails") private var replace_thumbnails = true
@@ -30,7 +29,7 @@ struct LibraryView: View {
 				Button("Find Songs", action: findSongs)
 			}
 			.padding()
-			.disabled(library.busy)
+			.disabled(!library.can_write)
 
 			if !library.songs.isEmpty {
 				HStack {
@@ -108,9 +107,9 @@ struct LibraryView: View {
 						.disabled(library.songs_to_search.isEmpty)
 						.help("Searches Apple's music catalogue for the selected songs")
 					ConvertMenu(files: library.selected.map(\.url)) { format in
-						Task { converted(await library.convertSelected(to: format)) }
+						Task { await library.convertSelected(to: format) }
 					}
-					.disabled(!can_edit || library.selected.isEmpty)
+					.disabled(!library.can_write || library.selected.isEmpty)
 					Button(all_selected ? "Select None" : "Select All") {
 						library.selection = all_selected ? [] : Set(library.shown.map(\.id))
 					}
@@ -141,7 +140,7 @@ struct LibraryView: View {
 				Button("Apply Details (\(library.selected_details.count))") {
 					Task { await library.applyDetails() }
 				}
-				.disabled(library.busy)
+				.disabled(!library.can_write)
 			}
 			Button(library.selected_without_genre.isEmpty ? "Set Genre" : "Set Genre (\(library.selected_without_genre.count))") {
 				Task { await library.setGenre() }

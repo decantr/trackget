@@ -65,6 +65,12 @@ final class Model {
 		self.genres = genres
 	}
 
+	func followFile(_ old_file: URL, to new_file: URL) {
+		if let saved_file, isSameFile(saved_file, old_file) {
+			self.saved_file = new_file
+		}
+	}
+
 	var update_available: Bool {
 		guard let latest_version, !installed_version.isEmpty else {
 			return false

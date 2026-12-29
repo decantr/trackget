@@ -57,17 +57,21 @@ final class Editor {
 	var saved_file: URL?
 	let genres: GenreList
 
+	private let lock: WriteLock
+	@ObservationIgnored var file_changed: (URL, URL) async -> Void = { _, _ in }
 	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
 	@ObservationIgnored private let fetch_cover: (URL) async throws -> Data
 	@ObservationIgnored private let trash: (URL) throws -> Void
 
 	init(
 		genres: GenreList = GenreList(),
+		lock: WriteLock = WriteLock(),
 		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
 		fetch_cover: @escaping (URL) async throws -> Data = fetchData,
 		trash: @escaping (URL) throws -> Void = moveToTrash
 	) {
 		self.genres = genres
+		self.lock = lock
 		self.find_match = find_match
 		self.fetch_cover = fetch_cover
 		self.trash = trash
@@ -92,7 +96,7 @@ final class Editor {
 	var parts_album_artist: String { album_artist.isEmpty ? artist : album_artist }
 
 	var can_save: Bool {
-		guard file != nil, !busy else {
+		guard can_write else {
 			return false
 		}
 		if is_split {
@@ -110,8 +114,10 @@ final class Editor {
 
 	var changes_audio: Bool { is_split || trim_start > 0 || trim_end < duration - 0.01 }
 
+	var can_write: Bool { file != nil && !busy && !lock.is_held }
+
 	var can_save_changes: Bool {
-		file != nil && !busy && !changes_audio && !trimmed(title).isEmpty && (new_cover != nil || !changed_tags.isEmpty)
+		can_write && !changes_audio && !trimmed(title).isEmpty && (new_cover != nil || !changed_tags.isEmpty)
 	}
 
 	private func fill(_ tags: [String: String]) {
@@ -127,12 +133,12 @@ final class Editor {
 			return
 		}
 		stop()
-		removeTempFiles()
 		busy = true
 		status = "Opening \(url.lastPathComponent)…"
 		saved_file = nil
 		do {
 			let info = try await readAudioInfo(url)
+			removeTempFiles()
 			file = url
 			duration = info.duration
 			file_tags = info.tags
@@ -142,12 +148,10 @@ final class Editor {
 			if title.isEmpty {
 				title = url.deletingPathExtension().lastPathComponent
 			}
-			has_video_thumbnail = info.has_video_thumbnail
 			album_choices = []
 			apple_album = nil
 			new_cover = nil
-			old_cover = info.has_cover ? try? await extractCover(of: url) : nil
-			temp_files += [old_cover].compactMap(\.self)
+			await loadCover(of: url, info)
 			trim_start = 0
 			trim_end = duration
 			view_start = 0
@@ -190,31 +194,52 @@ final class Editor {
 		temp_files = []
 	}
 
-	// The sound and the unsaved edits still fit the song after a conversion
-	func followFile(_ converted: [URL: URL]) {
-		if let file, let new_file = converted[file] {
-			self.file = new_file
-			status = "\(new_file.lastPathComponent), \(clockTime(duration))"
-			saved_file = nil
-		}
+	private func loadCover(of file: URL, _ info: AudioInfo) async {
+		has_video_thumbnail = info.has_video_thumbnail
+		old_cover = info.has_cover ? try? await extractCover(of: file) : nil
+		temp_files += [old_cover].compactMap(\.self)
 	}
 
-	// Returns the new file of the song
-	func convert(to format: AudioFormat) async -> [URL: URL] {
-		guard let file, !busy else {
-			return [:]
+	// The unsaved edits still fit the song, so only the other fields get the new tags
+	func followFile(_ old_file: URL, to new_file: URL) async {
+		guard let file, isSameFile(file, old_file) else {
+			return
+		}
+		if old_file != new_file {
+			self.file = new_file
+			saved_file = nil
+			status = "\(new_file.lastPathComponent), \(clockTime(duration))"
+		}
+		// Another file can be opened during the reading
+		guard let info = try? await readAudioInfo(new_file), let file = self.file, isSameFile(file, new_file) else {
+			return
+		}
+		let edits = changed_tags
+		file_tags = info.tags
+		for (key, field) in Self.fields where edits[key] == nil {
+			self[keyPath: field] = info.tags[key] ?? ""
+		}
+		await loadCover(of: new_file, info)
+	}
+
+	func convert(to format: AudioFormat) async {
+		guard let file, can_write else {
+			return
 		}
 		busy = true
-		defer { busy = false }
+		lock.is_held = true
+		defer {
+			lock.is_held = false
+			busy = false
+		}
 		status = "Converting to \(format.name)…"
 		do {
 			let new_file = try await convertSong(file, to: format, trash: trash)
-			followFile([file: new_file])
+			await followFile(file, to: new_file)
+			await file_changed(file, new_file)
 			status = "Converted to \(new_file.lastPathComponent)"
-			return [file: new_file]
 		} catch {
 			status = error.localizedDescription
-			return [:]
 		}
 	}
 
@@ -482,14 +507,17 @@ final class Editor {
 		return cover
 	}
 
-	// Returns whether the file changed
-	func saveChanges() async -> Bool {
+	func saveChanges() async {
 		guard let file, can_save_changes else {
-			return false
+			return
 		}
 		stop()
 		busy = true
-		defer { busy = false }
+		lock.is_held = true
+		defer {
+			lock.is_held = false
+			busy = false
+		}
 		saved_file = nil
 		genre = genres.matched(genre)
 		let changed = changed_tags
@@ -507,20 +535,20 @@ final class Editor {
 			album_choices = []
 			apple_album = nil
 			saved_file = file
+			await file_changed(file, file)
 			status = "Saved \(file.lastPathComponent)"
-			return true
 		} catch {
 			status = error.localizedDescription
-			return false
 		}
 	}
 
 	func save(to folder: URL) async {
-		guard let file else {
+		guard let file, can_write else {
 			return
 		}
 		stop()
 		busy = true
+		lock.is_held = true
 		saved_file = nil
 		genre = genres.matched(genre)
 		do {
@@ -544,6 +572,7 @@ final class Editor {
 		} catch {
 			status = error.localizedDescription
 		}
+		lock.is_held = false
 		busy = false
 	}
 

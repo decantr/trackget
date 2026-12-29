@@ -139,6 +139,7 @@ func oggCoverMetadata(_ picture: Data) -> String {
 func setTags(_ tags: [String: String], cover: URL? = nil, of file: URL) async throws {
 	let file_manager = FileManager.default
 	let tags = tags.mapValues(trimmed)
+	let file_date = try modifiedDate(file)
 	let before = try await readAudioInfo(file)
 	let temp_dir = try file_manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: file, create: true)
 	defer { try? file_manager.removeItem(at: temp_dir) }
@@ -165,7 +166,20 @@ func setTags(_ tags: [String: String], cover: URL? = nil, of file: URL) async th
 	guard abs(before.duration - after.duration) <= max(1, before.duration * 0.02) else {
 		throw ShellError(message: "Not changed, because the length would change")
 	}
+	guard try modifiedDate(file) == file_date else {
+		throw ShellError(message: "Not changed, because another app changed the song")
+	}
 	_ = try file_manager.replaceItemAt(file, withItemAt: copy)
+}
+
+func modifiedDate(_ file: URL) throws -> Date? {
+	try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
+}
+
+// Links in the path of a file that is already in the Trash cannot be resolved, but its folder still exists
+func isSameFile(_ one: URL, _ two: URL) -> Bool {
+	one.lastPathComponent == two.lastPathComponent
+		&& one.deletingLastPathComponent().resolvingSymlinksInPath() == two.deletingLastPathComponent().resolvingSymlinksInPath()
 }
 
 let technical_tags: Set = ["encoder", "major_brand", "minor_version", "compatible_brands", "handler_name", "vendor_id", "language", "creation_time", "duration"]

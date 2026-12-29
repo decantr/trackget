@@ -1,0 +1,152 @@
+import Foundation
+import Testing
+@testable import trackget
+
+@MainActor
+@Suite(.enabled(if: FileManager.default.isExecutableFile(atPath: Tools.path("ffmpeg").path)))
+struct SharedSongTests {
+	private let genres = GenreList(defaults: nil)
+	private let lock = WriteLock()
+
+	@Test func onlyOneWritesAtATime() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.opus", in: folder)
+		var check = {}
+		let trash: (URL) throws -> Void = { file in
+			check()
+			try FileManager.default.removeItem(at: file)
+		}
+		let library = Library(genres: genres, lock: lock, trash: trash)
+		let editor = Editor(genres: genres, lock: lock, trash: trash)
+		library.file_changed = editor.followFile
+		editor.file_changed = library.fileChanged
+		await library.scan(folder)
+		library.selection = Set(library.songs.map(\.id))
+		library.genre = "Rock"
+		await editor.open(song)
+		editor.title = "Typed"
+		#expect(library.can_set_genre && editor.can_save && editor.can_save_changes)
+
+		var checks = 0
+		check = {
+			checks += 1
+			#expect(!editor.can_save && !editor.can_save_changes && !editor.can_write)
+			#expect(!library.can_set_genre && !library.can_write)
+		}
+		await library.convertSelected(to: .mp3)
+		await editor.convert(to: .m4a)
+		#expect(checks == 2)
+		#expect(library.can_set_genre == false && library.can_write && editor.can_save_changes)
+		#expect(library.songs.map(\.url) == [editor.file])
+
+		await editor.saveChanges()
+		#expect(library.songs.map(\.title) == ["Typed"])
+		library.selection = Set(library.songs.map(\.id))
+		#expect(library.can_set_genre)
+		editor.close()
+	}
+
+	@Test func editorGetsLibraryTagsAndKeepsUnsavedEdits() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.mp3", in: folder)
+		let library = Library(genres: genres, lock: lock)
+		let editor = Editor(genres: genres, lock: lock)
+		library.file_changed = editor.followFile
+		await library.scan(folder)
+		await editor.open(song)
+		editor.title = "Typed"
+		library.selection = Set(library.songs.map(\.id))
+		library.genre = "Rock"
+		await library.setGenre()
+		#expect(editor.genre == "Rock")
+		#expect(editor.title == "Typed")
+
+		await editor.saveChanges()
+		let tags = try await readAudioInfo(song).tags
+		#expect([tags["title"], tags["genre"]] == ["Typed", "Rock"])
+		editor.close()
+	}
+
+	@Test func editorFollowsOnlyItsOwnSongAndAtOnce() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let one = try await makeSong("1.opus", in: folder)
+		_ = try await makeSong("2.opus", in: folder)
+		let editor = Editor(genres: genres, lock: lock)
+		var files: [String?] = []
+		let library = Library(genres: genres, lock: lock, trash: { file in
+			files.append(editor.file?.lastPathComponent)
+			try FileManager.default.removeItem(at: file)
+		})
+		library.file_changed = editor.followFile
+		await library.scan(folder)
+		library.selection = Set(library.songs.map(\.id))
+		await editor.open(one)
+		await library.convertSelected(to: .mp3)
+		#expect(files == ["1.opus", "1.mp3"])
+		#expect(editor.file?.lastPathComponent == "1.mp3")
+		editor.close()
+	}
+
+	@Test func editorFollowsSongBehindALink() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let real = folder.appendingPathComponent("real")
+		let link = folder.appendingPathComponent("link")
+		try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+		try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+		_ = try await makeSong("song.opus", in: real)
+		let library = Library(genres: genres, lock: lock, trash: { try FileManager.default.removeItem(at: $0) })
+		let editor = Editor(genres: genres, lock: lock)
+		library.file_changed = editor.followFile
+		await library.scan(real)
+		library.selection = Set(library.songs.map(\.id))
+		await editor.open(link.appendingPathComponent("song.opus"))
+		await library.convertSelected(to: .mp3)
+		#expect(editor.file?.lastPathComponent == "song.mp3")
+
+		let model = Model(genres: genres)
+		model.saved_file = link.appendingPathComponent("song.opus")
+		model.followFile(real.appendingPathComponent("song.opus"), to: real.appendingPathComponent("song.mp3"))
+		#expect(model.saved_file?.lastPathComponent == "song.mp3")
+		editor.close()
+	}
+
+	@Test func failedOpenKeepsTheChosenCover() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.mp3", in: folder)
+		let picture = folder.appendingPathComponent("new.png")
+		try await runFfmpeg(["-f", "lavfi", "-i", "color=green:s=80x80", "-frames:v", "1", "-update", "1", picture.path])
+		let broken = folder.appendingPathComponent("broken.mp3")
+		try Data("no sound".utf8).write(to: broken)
+		let editor = Editor(genres: genres, lock: lock)
+		await editor.open(song)
+		editor.useCover(picture)
+		await editor.open(broken)
+		#expect(editor.file == song)
+		await editor.saveChanges()
+		#expect(editor.status == "Saved song.mp3")
+		#expect(try await readAudioInfo(song).cover_size == CGSize(width: 80, height: 80))
+		editor.close()
+	}
+
+	@Test func tagsAreNotWrittenOverAnotherChange() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.opus", in: folder)
+		let touching = Task {
+			var date = Date.now
+			while !Task.isCancelled {
+				date += 10
+				try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: song.path)
+				try? await Task.sleep(for: .milliseconds(5))
+			}
+		}
+		await #expect(throws: ShellError.self) { try await setTags(["title": "New"], of: song) }
+		touching.cancel()
+		#expect(try await readAudioInfo(song).tags["title"] == "Old")
+	}
+}

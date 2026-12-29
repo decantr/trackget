@@ -125,6 +125,8 @@ final class Library {
 	var status = ""
 	var can_stop = false
 	let genres: GenreList
+	private let lock: WriteLock
+	@ObservationIgnored var file_changed: (URL, URL) async -> Void = { _, _ in }
 	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
 	@ObservationIgnored private let fetch_cover: (URL) async throws -> Data
 	@ObservationIgnored private let trash: (URL) throws -> Void
@@ -134,12 +136,14 @@ final class Library {
 	// Apple allows about 20 searches a minute
 	init(
 		genres: GenreList,
+		lock: WriteLock = WriteLock(),
 		limit: SearchLimit = SearchLimit(count: 18, window: .seconds(60)),
 		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
 		fetch_cover: @escaping (URL) async throws -> Data = fetchData,
 		trash: @escaping (URL) throws -> Void = moveToTrash
 	) {
 		self.genres = genres
+		self.lock = lock
 		self.limit = limit
 		self.find_match = find_match
 		self.fetch_cover = fetch_cover
@@ -155,7 +159,9 @@ final class Library {
 
 	var selected_without_genre: [LibrarySong] { selected.filter { $0.isMissing("genre") } }
 
-	var can_set_genre: Bool { !busy && !selected_without_genre.isEmpty && !trimmed(genre).isEmpty }
+	var can_write: Bool { !busy && !lock.is_held }
+
+	var can_set_genre: Bool { can_write && !selected_without_genre.isEmpty && !trimmed(genre).isEmpty }
 
 	var selected_details: [LibrarySong] { selected.filter(\.has_details) }
 
@@ -241,13 +247,18 @@ final class Library {
 	}
 
 	func scan(_ folder: URL) async {
+		guard can_write else {
+			return
+		}
 		busy = true
+		lock.is_held = true
 		progress = nil
 		songs = []
 		selection = []
 		status = "Finding songs…"
 		defer {
 			busy = false
+			lock.is_held = false
 			progress = nil
 		}
 		guard let files = await Task.detached(operation: { audioFiles(in: folder) }).value else {
@@ -284,6 +295,14 @@ final class Library {
 			+ (unreadable > 0 ? ", \(unreadable) could not be read" : "")
 	}
 
+	func fileChanged(_ old_file: URL, to new_file: URL) async {
+		if old_file == new_file {
+			await reload(new_file)
+		} else {
+			followFile(old_file, to: new_file)
+		}
+	}
+
 	func reload(_ file: URL) async {
 		guard let info = try? await readAudioInfo(file), let index = songIndex(of: file) else {
 			return
@@ -305,7 +324,7 @@ final class Library {
 	}
 
 	func applyDetails() async {
-		guard !busy else {
+		guard can_write else {
 			return
 		}
 		let applied = Set(selected_details.map(\.id))
@@ -320,33 +339,34 @@ final class Library {
 		}
 	}
 
-	// Returns the new file of each converted song
-	func convertSelected(to format: AudioFormat) async -> [URL: URL] {
+	func convertSelected(to format: AudioFormat) async {
 		let chosen = selected.filter { !format.matches($0.url) }
-		guard !busy, !chosen.isEmpty else {
-			return [:]
+		guard can_write, !chosen.isEmpty else {
+			return
 		}
 		busy = true
+		lock.is_held = true
 		can_stop = true
 		stop_requested = false
-		var converted: [URL: URL] = [:]
+		var converted = 0
 		var failure: String?
 		for (number, song) in chosen.enumerated() where !stop_requested {
 			status = "Converting \(number + 1) of \(chosen.count)…"
 			progress = Double(number) / Double(chosen.count)
 			do {
 				let new_file = try await convertSong(song.url, to: format, trash: trash)
-				converted[song.url] = new_file
+				converted += 1
 				followFile(song.url, to: new_file)
+				await file_changed(song.url, new_file)
 			} catch {
 				failure = "\(song.url.lastPathComponent): \(error.localizedDescription)"
 			}
 		}
-		status = "Converted \(converted.count) of \(chosen.count) songs" + (failure.map { ". \($0)" } ?? "")
+		status = "Converted \(converted) of \(chosen.count) songs" + (failure.map { ". \($0)" } ?? "")
 		progress = nil
 		can_stop = false
+		lock.is_held = false
 		busy = false
-		return converted
 	}
 
 	func followFile(_ old_file: URL, to new_file: URL) {
@@ -361,11 +381,7 @@ final class Library {
 	}
 
 	private func songIndex(of file: URL) -> Int? {
-		// Links in the path of a file that is already in the Trash cannot be resolved, but its folder still exists
-		let folder = file.deletingLastPathComponent().resolvingSymlinksInPath()
-		return songs.firstIndex {
-			$0.url.lastPathComponent == file.lastPathComponent && $0.url.deletingLastPathComponent().resolvingSymlinksInPath() == folder
-		}
+		songs.firstIndex { isSameFile($0.url, file) }
 	}
 
 	private func forgetDetails(at index: Int) {
@@ -378,6 +394,7 @@ final class Library {
 
 	private func tag(_ chosen: [(LibrarySong, [String: String], URL?)]) async {
 		busy = true
+		lock.is_held = true
 		var tagged = 0
 		var failure: String?
 		for (number, (song, tags, cover_url)) in chosen.enumerated() {
@@ -389,12 +406,14 @@ final class Library {
 				try await setTags(tags, cover: cover, of: song.url)
 				finish(song, with: tags, new_cover: cover != nil)
 				tagged += 1
+				await file_changed(song.url, song.url)
 			} catch {
 				failure = "\(song.url.lastPathComponent): \(error.localizedDescription)"
 			}
 		}
 		status = "Tagged \(tagged) of \(chosen.count) songs" + (failure.map { ". \($0)" } ?? "")
 		progress = nil
+		lock.is_held = false
 		busy = false
 	}
 

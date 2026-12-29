@@ -132,15 +132,14 @@ struct ConvertTests {
 		await editor.open(song)
 		editor.title = "Typed"
 		editor.move(.end, to: 4)
-		let converted = await editor.convert(to: .m4a)
+		editor.file_changed = library.fileChanged
+		await editor.convert(to: .m4a)
 		let new_file = folder.appendingPathComponent("song.m4a")
-		#expect(converted == [song: new_file])
 		#expect(editor.file == new_file)
 		#expect(editor.status == "Converted to song.m4a")
 		#expect(editor.title == "Typed")
 		#expect(editor.trim_end == 4)
 		#expect(!editor.busy)
-		library.followFile(song, to: new_file)
 		#expect(library.songs.map(\.type) == ["m4a"])
 		editor.close()
 	}
@@ -151,7 +150,7 @@ struct ConvertTests {
 		let song = try await makeSong("song.opus", in: folder)
 		let editor = Editor(genres: GenreList(defaults: nil), trash: { _ in throw ShellError(message: "No Trash") })
 		await editor.open(song)
-		#expect(await editor.convert(to: .mp3).isEmpty)
+		await editor.convert(to: .mp3)
 		#expect(editor.file == song)
 		#expect(editor.status == "No Trash")
 		#expect(!editor.busy)
@@ -216,15 +215,15 @@ struct ConvertTests {
 		await editor.open(old)
 		editor.title = "Typed"
 
-		let converted = await library.convertSelected(to: .mp3)
+		library.file_changed = editor.followFile
+		await library.convertSelected(to: .mp3)
 		#expect(library.status == "Converted 1 of 1 songs")
 		#expect(library.songs.map(\.type) == ["mp3", "mp3", "opus"])
-		#expect(converted == [old: library.songs[0].url])
+		#expect(editor.file == library.songs[0].url)
 		#expect(library.selection.contains(library.songs[0].id))
 		#expect(!library.busy && !library.can_stop)
 
-		editor.followFile(converted)
-		#expect(await editor.saveChanges())
+		await editor.saveChanges()
 		#expect(try await readAudioInfo(library.songs[0].url).tags["title"] == "Typed")
 		editor.close()
 
@@ -244,7 +243,7 @@ struct ConvertTests {
 		})
 		await library.scan(folder)
 		library.selection = Set(library.songs.map(\.id))
-		_ = await library.convertSelected(to: .mp3)
+		await library.convertSelected(to: .mp3)
 		#expect(library.status == "Converted 1 of 2 songs. a.opus: No Trash")
 		#expect(library.songs.map(\.type) == ["opus", "mp3"])
 		#expect(library.selection == [library.songs[0].id])
@@ -260,7 +259,7 @@ struct ConvertTests {
 		stop = { [weak library] in library?.stop() }
 		await library.scan(folder)
 		library.selection = Set(library.songs.map(\.id))
-		_ = await library.convertSelected(to: .mp3)
+		await library.convertSelected(to: .mp3)
 		#expect(library.status == "Converted 1 of 2 songs")
 		#expect(library.songs.map(\.type) == ["mp3", "opus"])
 		#expect(library.selection == [library.songs[1].id])

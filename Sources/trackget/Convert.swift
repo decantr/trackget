@@ -85,9 +85,8 @@ func convertSong(_ source: URL, to format: AudioFormat, trash: (URL) throws -> V
 	guard abs(before.duration - after.duration) <= max(1, before.duration * 0.02) else {
 		throw ShellError(message: "Not converted, because the length would change")
 	}
-	// The Edit tab can save this song during the conversion
 	guard try modifiedDate(source) == source_date else {
-		throw ShellError(message: "Not converted, because the song changed")
+		throw ShellError(message: "Not converted, because another app changed the song")
 	}
 
 	let target = uniqueFile(in: source.deletingLastPathComponent(), name: source.deletingPathExtension().lastPathComponent, ext: format.rawValue)
@@ -109,8 +108,4 @@ private func hasSameChapters(_ before: [Chapter], _ after: [Chapter]) -> Bool {
 
 func moveToTrash(_ file: URL) throws {
 	try FileManager.default.trashItem(at: file, resultingItemURL: nil)
-}
-
-private func modifiedDate(_ file: URL) throws -> Date? {
-	try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
 }

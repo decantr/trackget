@@ -144,7 +144,7 @@ struct EditorSaveTests {
 		await editor.open(song)
 		#expect(editor.cover != nil)
 		#expect(!editor.can_save_changes)
-		#expect(await !editor.saveChanges())
+		await editor.saveChanges()
 
 		editor.title = "Näw"
 		editor.artist = " Queen "
@@ -152,7 +152,7 @@ struct EditorSaveTests {
 		editor.disc_number = ""
 		editor.genre = "hip hop"
 		editor.useCover(try await picture("new.png", size: "80x80", in: folder))
-		#expect(await editor.saveChanges())
+		await editor.saveChanges()
 		#expect(!editor.can_save_changes)
 		#expect(!editor.busy)
 		let info = try await readAudioInfo(song)
@@ -233,7 +233,7 @@ struct EditorSaveTests {
 		#expect(editor.new_cover == nil)
 
 		editor.useAlbum(tusk)
-		#expect(await editor.saveChanges())
+		await editor.saveChanges()
 		#expect(editor.album_choices.isEmpty)
 		let info = try await readAudioInfo(song)
 		#expect(info.tags["album"] == "Tusk")
@@ -267,7 +267,7 @@ struct EditorSaveTests {
 		#expect(editor.new_cover == nil)
 		#expect(editor.status.contains("not a picture"))
 		editor.title = "New"
-		#expect(await !editor.saveChanges())
+		await editor.saveChanges()
 		#expect(editor.status.contains("comment"))
 		#expect(editor.title == "New")
 		#expect(editor.can_save_changes)
