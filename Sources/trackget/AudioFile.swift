@@ -78,9 +78,20 @@ func oggChapterMetadata(_ chapters: [Chapter]) -> String {
 		let milliseconds = max(0, Int((chapter.start_time * 1000).rounded()))
 		let seconds = milliseconds / 1000
 		let time = String(format: "%02d:%02d:%02d.%03d", seconds / 3600, seconds / 60 % 60, seconds % 60, milliseconds % 1000)
-		let name = (chapter.title ?? "").replacing(/[=;#\\\n]/) { "\\\($0.0)" }
-		return "\(key)=\(time)\n\(key)NAME=\(name)\n"
+		let name = chapterName(chapter).replacing(/[=;#\\]/) { "\\\($0.0)" }
+		// ffmpeg joins a line that ends in a backslash with the next one, even an escaped backslash
+		return "\(key)=\(time)\n\(key)NAME=\(name)\(name.hasSuffix("\\") ? " " : "")\n"
 	}.joined()
+}
+
+private func chapterName(_ chapter: Chapter) -> String {
+	trimmed((chapter.title ?? "").split(whereSeparator: \.isNewline).joined(separator: " "))
+}
+
+func hasSameChapters(_ before: [Chapter], _ after: [Chapter]) -> Bool {
+	before.count == after.count && zip(before, after).allSatisfy { old, new in
+		abs(old.start_time - new.start_time) < 0.1 && (chapterName(old).isEmpty || chapterName(old) == chapterName(new))
+	}
 }
 
 // MP3 and M4A keep "3/8" in one field, but Vorbis players expect the total in its own tag, and they disagree on its name
@@ -159,6 +170,9 @@ func setTags(_ tags: [String: String], cover: URL? = nil, of file: URL) async th
 	var lost = lostTags(before: before.tags.merging(tags) { $1 }, after: after.tags)
 	if after.cover_count < before.cover_count {
 		lost.append("cover art")
+	}
+	if !hasSameChapters(before.chapters, after.chapters) {
+		lost.append("chapters")
 	}
 	guard lost.isEmpty else {
 		throw ShellError(message: "Not changed, because it would lose: \(lost.joined(separator: ", "))")

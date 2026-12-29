@@ -100,12 +100,6 @@ func convertSong(_ source: URL, to format: AudioFormat, trash: (URL) throws -> V
 	return target
 }
 
-private func hasSameChapters(_ before: [Chapter], _ after: [Chapter]) -> Bool {
-	before.count == after.count && zip(before, after).allSatisfy { old, new in
-		abs(old.start_time - new.start_time) < 0.1 && ((old.title ?? "").isEmpty || old.title == new.title)
-	}
-}
-
 func moveToTrash(_ file: URL) throws {
 	try FileManager.default.trashItem(at: file, resultingItemURL: nil)
 }

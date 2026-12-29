@@ -78,6 +78,41 @@ struct ConvertTests {
 		#expect(try await readAudioInfo(m4a).chapters.map(\.start_time) == [0, 2])
 	}
 
+	private func makeSongWithChapters(_ name: String, titles: [String], in folder: URL) async throws -> URL {
+		let song = folder.appendingPathComponent(name)
+		let comments = titles.enumerated().flatMap { index, title in
+			["-metadata:s:a:0", "CHAPTER00\(index)=00:00:0\(index).000", "-metadata:s:a:0", "CHAPTER00\(index)NAME=\(title)"]
+		}
+		try await runFfmpeg(["-f", "lavfi", "-i", "sine=d=5"] + comments + [song.path])
+		return song
+	}
+
+	@Test func keepsUnusualChapterNames() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSongWithChapters("song.opus", titles: ["One\\", "Two\r\nlines", "Three"], in: folder)
+		#expect(try await readAudioInfo(song).chapters.map(\.title) == ["One\\", "Two\r\nlines", "Three"])
+		for genre in ["Rock", "Jazz"] {
+			try await setTags(["genre": genre], of: song)
+			let info = try await readAudioInfo(song)
+			#expect(info.chapters.map { trimmed($0.title ?? "") } == ["One\\", "Two lines", "Three"])
+			#expect(info.tags["genre"] == genre)
+			#expect(info.tags["chapter001name"] == nil)
+		}
+	}
+
+	@Test func tagSaveRefusesToLoseChapters() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = folder.appendingPathComponent("song.flac")
+		let chapters = ["-metadata", "CHAPTER000=00:00:00.000", "-metadata", "CHAPTER000NAME=One", "-metadata", "CHAPTER001=00:00:02.000", "-metadata", "CHAPTER001NAME=Two"]
+		try await runFfmpeg(["-f", "lavfi", "-i", "sine=d=5"] + chapters + [song.path])
+		#expect(try await readAudioInfo(song).chapters.count == 2)
+		let before = try Data(contentsOf: song)
+		await #expect { try await setTags(["genre": "Rock"], of: song) } throws: { $0.localizedDescription.contains("chapters") }
+		#expect(try Data(contentsOf: song) == before)
+	}
+
 	private func expectRefusal(of song: URL, to format: AudioFormat, because reason: String) async {
 		await #expect { try await convertSong(song, to: format) { _ in Issue.record("Moved a refused song") } } throws: {
 			$0.localizedDescription.contains(reason)
