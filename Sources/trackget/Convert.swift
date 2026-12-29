@@ -48,10 +48,18 @@ func convertSong(_ source: URL, to format: AudioFormat, trash: (URL) throws -> V
 	let cover = try old_cover.map { try coverFile(Data(contentsOf: $0)) }
 	defer { cover.map { try? file_manager.removeItem(at: $0) } }
 
-	var expected = before.tags.filter { !technical_tags.contains($0.key) }
+	var expected = before.tags.filter { !technical_tags.contains($0.key) }.mapValues(trimmed)
 	// M4A has no tag for a list of artists
 	if format == .m4a {
 		expected["artists"] = nil
+		// It keeps the track and disc as numbers, so "03/08" becomes "3/8"
+		for key in ["track", "disc"] {
+			expected[key] = expected[key]?.replacing(/(^|\/)0+(?=[0-9])/) { $0.1 }
+		}
+	}
+	let joined = joinedTags(expected)
+	guard joined.isEmpty else {
+		throw ShellError(message: "Not converted, because these tags have several values: \(joined.joined(separator: ", "))")
 	}
 	let tags = expected.map { ($0 == "artists" ? "ARTISTS" : $0, $1) }
 	try await writeAudio(from: source, to: copy, tags: tags, cover: cover, encoder: format.encoder, log: { _ in })
@@ -62,8 +70,14 @@ func convertSong(_ source: URL, to format: AudioFormat, trash: (URL) throws -> V
 		expected["date"] = date
 	}
 	var lost = lostTags(before: expected, after: after.tags)
-	if before.has_cover && !after.has_cover {
+	if after.cover_count < before.cover_count {
 		lost.append("cover art")
+	}
+	if !hasSameChapters(before.chapters, after.chapters) {
+		lost.append("chapters")
+	}
+	if try source.pathExtension.lowercased() == "mp3" && hasRating(Data(contentsOf: source)) {
+		lost.append("rating")
 	}
 	guard lost.isEmpty else {
 		throw ShellError(message: "Not converted, because it would lose: \(lost.joined(separator: ", "))")
@@ -85,6 +99,12 @@ func convertSong(_ source: URL, to format: AudioFormat, trash: (URL) throws -> V
 		throw error
 	}
 	return target
+}
+
+private func hasSameChapters(_ before: [Chapter], _ after: [Chapter]) -> Bool {
+	before.count == after.count && zip(before, after).allSatisfy { old, new in
+		abs(old.start_time - new.start_time) < 0.1 && ((old.title ?? "").isEmpty || old.title == new.title)
+	}
 }
 
 func moveToTrash(_ file: URL) throws {

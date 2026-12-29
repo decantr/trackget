@@ -29,6 +29,93 @@ struct ConvertTests {
 		#expect(try await codec(of: new_file) == ["mp3": "mp3", "opus": "opus", "m4a": "aac"][format.rawValue])
 	}
 
+	private func addChapters(to song: URL, with_cover: Bool, in folder: URL) async throws -> URL {
+		let names = folder.appendingPathComponent("chapters.txt")
+		try """
+		;FFMETADATA1
+		[CHAPTER]
+		TIMEBASE=1/1000
+		START=0
+		END=1700
+		title=[SponsorBlock]: Näw \\= \\; \\# \\\\ x
+		[CHAPTER]
+		TIMEBASE=1/1000
+		START=1700
+		END=5000
+		title=Two
+		""".write(to: names, atomically: true, encoding: .utf8)
+		let source = folder.appendingPathComponent("chapters.\(song.pathExtension)")
+		let pictures = with_cover ? ["-map", "0:v"] : []
+		try await runFfmpeg(["-i", song.path, "-f", "ffmetadata", "-i", names.path, "-map", "0:a"] + pictures + ["-c", "copy", "-map_chapters", "1", source.path])
+		return source
+	}
+
+	@Test(arguments: ["mp3", "m4a"], [true, false])
+	func keepsChapters(ext: String, with_cover: Bool) async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		var song = try await addChapters(to: makeSong("song.\(ext)", in: folder), with_cover: with_cover, in: folder)
+		for format in [AudioFormat.opus, ext == "mp3" ? .m4a : .mp3, .opus] {
+			song = try await convertSong(song, to: format) { try FileManager.default.removeItem(at: $0) }
+			try await setTags(["genre": "Rock"], of: song)
+			try await setTags(["genre": "Jazz"], of: song)
+			let info = try await readAudioInfo(song)
+			#expect(info.chapters.map(\.title) == ["[SponsorBlock]: Näw = ; # \\ x", "Two"])
+			#expect(abs(info.chapters[1].start_time - 1.7) < 0.1)
+			#expect(info.has_cover == with_cover)
+		}
+	}
+
+	@Test func convertsNamelessChapters() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = folder.appendingPathComponent("song.opus")
+		let metadata = folder.appendingPathComponent("metadata.txt")
+		let chapters = [Chapter(start_time: 0, end_time: 2, title: nil), Chapter(start_time: 2, end_time: 5, title: nil)]
+		try (";FFMETADATA1\n" + oggChapterMetadata(chapters)).write(to: metadata, atomically: true, encoding: .utf8)
+		try await runFfmpeg(["-f", "lavfi", "-i", "sine=d=5", "-f", "ffmetadata", "-i", metadata.path, "-map", "0:a", "-map_metadata", "1", song.path])
+		let m4a = try await convertSong(song, to: .m4a) { _ in }
+		#expect(try await readAudioInfo(m4a).chapters.map(\.start_time) == [0, 2])
+	}
+
+	private func expectRefusal(of song: URL, to format: AudioFormat, because reason: String) async {
+		await #expect { try await convertSong(song, to: format) { _ in Issue.record("Moved a refused song") } } throws: {
+			$0.localizedDescription.contains(reason)
+		}
+	}
+
+	@Test func refusesToLoseHiddenData() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.mp3", in: folder)
+		let picture = folder.appendingPathComponent("cover.jpg")
+		let two_covers = folder.appendingPathComponent("two.mp3")
+		try await runFfmpeg(["-i", song.path, "-i", picture.path, "-map", "0", "-map", "1", "-c", "copy", "-disposition:v", "attached_pic", two_covers.path])
+		await expectRefusal(of: two_covers, to: .opus, because: "cover art")
+
+		let rated = folder.appendingPathComponent("rated.mp3")
+		let rating: [UInt8] = Array("POPM".utf8) + [0, 0, 0, 3, 0, 0] + [0, 255, 0]
+		var bytes = [UInt8](try mp3WithTags(Data(contentsOf: song), tags: ["title": String(repeating: "a", count: 300)]))
+		bytes = [UInt8](try mp3WithTags(Data(bytes), tags: ["title": "Old"]))
+		bytes.insert(contentsOf: rating, at: 10)
+		// The empty space at the end of the tag makes room for the rating
+		let size = bytes[6..<10].reduce(0) { $0 << 7 | Int($1) }
+		bytes.removeSubrange(10 + size..<10 + size + rating.count)
+		try Data(bytes).write(to: rated)
+		await expectRefusal(of: rated, to: .opus, because: "rating")
+
+		let repeated = try await makeSong("repeated.flac", tags: ["title=Old", "artist=X;Y"], in: folder)
+		await expectRefusal(of: repeated, to: .mp3, because: "several values: artist")
+	}
+
+	@Test func allowsHarmlessTagDifferences() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.flac", tags: ["title=Old ", "artist=A", "track=03", "TRACKTOTAL=10", "disc=01"], in: folder)
+		let info = try await readAudioInfo(try await convertSong(song, to: .m4a) { _ in })
+		#expect(["title", "track", "disc"].map { info.tags[$0] } == ["Old", "3/10", "1"])
+	}
+
 	private func codec(of file: URL) async throws -> String {
 		var name = ""
 		_ = try await runProcess(Tools.path("ffprobe"), ["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name", "-of", "csv=p=0", file.path]) { name = $0 }

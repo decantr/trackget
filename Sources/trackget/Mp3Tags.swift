@@ -4,21 +4,10 @@ private let mp3_frames = [("title", "TIT2"), ("artist", "TPE1"), ("album", "TALB
 
 // ffmpeg drops MP3 ratings and turns lyrics and comments into plain text tags, so this changes only the frames of the given tags
 func mp3WithTags(_ file: Data, tags: [String: String], cover: Data? = nil) throws -> Data {
-	let bytes = [UInt8](file)
-	let header_size = 10
-	guard bytes.starts(with: "ID3".utf8) else {
+	guard let old_tag = try readId3Tag(file) else {
 		return Data(id3Tag(version: 3, frames: newFrames(tags, cover: cover, version: 3), at_least: 0)) + file
 	}
-	guard bytes.count > header_size, [3, 4].contains(bytes[3]), bytes[5] == 0 else {
-		throw ShellError(message: "Not changed, because this kind of ID3 tag is not supported")
-	}
-	let version = bytes[3]
-	let old_size = try sevenBitNumber(bytes[6..<header_size])
-	let tag_end = header_size + old_size
-	guard tag_end <= bytes.count else {
-		throw ShellError(message: "Not changed, because the ID3 tag is damaged")
-	}
-
+	let version = old_tag.version
 	var replaced = Set(mp3_frames.filter { tags[$0.0] != nil }.map(\.1))
 	if tags["date"] != nil {
 		replaced.formUnion(["TYER", "TDAT", "TIME", "TDRC"])
@@ -26,26 +15,57 @@ func mp3WithTags(_ file: Data, tags: [String: String], cover: Data? = nil) throw
 	if cover != nil {
 		replaced.insert("APIC")
 	}
-	var frames: [UInt8] = []
+	let kept = old_tag.frames.filter { frame in
+		let is_old_artists = tags["artists"] != nil && frame.id == "TXXX" && userTextName(frame.bytes.dropFirst(header_size)).uppercased() == "ARTISTS"
+		return !is_old_artists && !replaced.contains(frame.id)
+	}
+	let frames = kept.flatMap(\.bytes) + newFrames(tags, cover: cover, version: version)
+	return Data(id3Tag(version: version, frames: frames, at_least: old_tag.size)) + file.dropFirst(header_size + old_tag.size)
+}
+
+// ffprobe does not show the rating and play count of an MP3
+func hasRating(_ file: Data) throws -> Bool {
+	try readId3Tag(file)?.frames.contains { ["POPM", "PCNT"].contains($0.id) } ?? false
+}
+
+private let header_size = 10
+
+private struct Id3Tag {
+	let version: UInt8
+	let size: Int
+	var frames: [(id: String, bytes: ArraySlice<UInt8>)] = []
+}
+
+private func readId3Tag(_ file: Data) throws -> Id3Tag? {
+	let bytes = [UInt8](file)
+	guard bytes.starts(with: "ID3".utf8) else {
+		return nil
+	}
+	guard bytes.count > header_size, [3, 4].contains(bytes[3]), bytes[5] == 0 else {
+		throw ShellError(message: "Not changed, because this kind of ID3 tag is not supported")
+	}
+	var tag = Id3Tag(version: bytes[3], size: try sevenBitNumber(bytes[6..<header_size]))
+	let tag_end = header_size + tag.size
+	guard tag_end <= bytes.count else {
+		throw ShellError(message: "Not changed, because the ID3 tag is damaged")
+	}
+
 	var position = header_size
 	while position + header_size <= tag_end, bytes[position] != 0 {
 		let id = bytes[position..<position + 4]
 		let size_bytes = bytes[position + 4..<position + 8]
-		let size = version == 4 ? try sevenBitNumber(size_bytes) : size_bytes.reduce(0) { $0 << 8 | Int($1) }
+		let size = tag.version == 4 ? try sevenBitNumber(size_bytes) : size_bytes.reduce(0) { $0 << 8 | Int($1) }
 		let end = position + header_size + size
 		guard id.allSatisfy({ (65...90).contains($0) || (48...57).contains($0) }), end <= tag_end else {
 			throw ShellError(message: "Not changed, because the ID3 tag is damaged")
 		}
-		let is_old_artists = tags["artists"] != nil && id.elementsEqual("TXXX".utf8) && userTextName(bytes[position + header_size..<end]).uppercased() == "ARTISTS"
-		if !is_old_artists, !replaced.contains(String(decoding: id, as: UTF8.self)) {
-			frames += bytes[position..<end]
-		}
+		tag.frames.append((String(decoding: id, as: UTF8.self), bytes[position..<end]))
 		position = end
 	}
 	guard bytes[position..<tag_end].allSatisfy({ $0 == 0 }) else {
 		throw ShellError(message: "Not changed, because the ID3 tag is damaged")
 	}
-	return Data(id3Tag(version: version, frames: frames + newFrames(tags, cover: cover, version: version), at_least: old_size)) + file.dropFirst(tag_end)
+	return tag
 }
 
 // The first byte of a TXXX frame gives the encoding, and its name ends with a zero character

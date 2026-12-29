@@ -14,15 +14,8 @@ func writeAudio(
 	let ext = target.pathExtension.lowercased()
 	let is_ogg = ["opus", "ogg", "oga"].contains(ext)
 	let uses_vorbis_tags = is_ogg || ext == "flac"
-	var cover_file: URL?
-	defer {
-		if let cover_file {
-			try? FileManager.default.removeItem(at: cover_file)
-		}
-	}
-	if is_ogg {
-		cover_file = try await oggCoverFile(source, cover: cover)
-	}
+	let metadata_file = is_ogg ? try await oggMetadataFile(source, cover: cover, keeps_chapters: range == nil) : nil
+	defer { metadata_file.map { try? FileManager.default.removeItem(at: $0) } }
 
 	var arguments = ["-nostdin", "-y", "-v", "error"]
 	// Seeking on the input keeps the cover art stream, which starts at zero
@@ -34,14 +27,14 @@ func writeAudio(
 	}
 	// Only audio and cover art: m4a keeps chapters in a data stream that ffmpeg cannot copy back
 	arguments += ["-i", source.path]
-	if let cover_file {
-		arguments += ["-f", "ffmetadata", "-i", cover_file.path, "-map_metadata", "1"]
+	if let metadata_file {
+		arguments += ["-f", "ffmetadata", "-i", metadata_file.path, "-map_metadata", "1"]
 	} else if let cover {
 		arguments += ["-i", cover.path]
 	}
-	// Each file type has its own tag names, so a conversion writes only the given tags
-	if !encoder.isEmpty && cover_file == nil {
-		arguments += ["-map_metadata", "-1"]
+	// Each file type has its own tag names, so a conversion writes only the given tags; a plain -1 also drops the chapter names
+	if !encoder.isEmpty {
+		arguments += ["-map_metadata:s:a", "-1"] + (metadata_file == nil ? ["-map_metadata:g", "-1"] : [])
 	}
 	arguments += ["-map", "0:a"]
 	if !is_ogg {
@@ -50,7 +43,7 @@ func writeAudio(
 			: ["-map", "1:v", "-disposition:v", "attached_pic", "-metadata:s:v", "comment=Cover (front)"]
 	}
 	arguments += ["-c", "copy"] + encoder
-	if range != nil {
+	if range != nil || is_ogg {
 		arguments += ["-map_chapters", "-1"]
 	}
 	// A copied flac stream keeps the full-length header; flac to flac is lossless
@@ -78,6 +71,18 @@ func writeAudio(
 	}
 }
 
+// ffmpeg itself writes chapters that start in the second half of a second one second late
+func oggChapterMetadata(_ chapters: [Chapter]) -> String {
+	chapters.enumerated().map { index, chapter in
+		let key = String(format: "CHAPTER%03d", index)
+		let milliseconds = max(0, Int((chapter.start_time * 1000).rounded()))
+		let seconds = milliseconds / 1000
+		let time = String(format: "%02d:%02d:%02d.%03d", seconds / 3600, seconds / 60 % 60, seconds % 60, milliseconds % 1000)
+		let name = (chapter.title ?? "").replacing(/[=;#\\\n]/) { "\\\($0.0)" }
+		return "\(key)=\(time)\n\(key)NAME=\(name)\n"
+	}.joined()
+}
+
 // MP3 and M4A keep "3/8" in one field, but Vorbis players expect the total in its own tag, and they disagree on its name
 private func vorbisTags(_ key: String, _ value: String) -> [(String, String)] {
 	guard let total_names = vorbis_totals[key] else {
@@ -90,22 +95,19 @@ private func vorbisTags(_ key: String, _ value: String) -> [(String, String)] {
 
 private let vorbis_totals = ["track": ["TRACKTOTAL", "TOTALTRACKS"], "disc": ["DISCTOTAL", "TOTALDISCS"]]
 
-// ffmpeg cannot write a cover art stream to Ogg, only the tag that holds the picture; a file avoids the argument size limit
+// ffmpeg cannot write a cover art stream to Ogg, only the tag that holds the picture; a file avoids the argument size limit and keeps the order
 @MainActor
-private func oggCoverFile(_ source: URL, cover: URL?) async throws -> URL? {
-	let base = FileManager.default.temporaryDirectory.appendingPathComponent("trackget-cover-\(UUID().uuidString)")
-	let metadata_file = base.appendingPathExtension("txt")
-	if let cover {
-		try oggCoverMetadata(Data(contentsOf: cover)).write(to: metadata_file, atomically: true, encoding: .utf8)
-		return metadata_file
+private func oggMetadataFile(_ source: URL, cover: URL?, keeps_chapters: Bool) async throws -> URL {
+	let info = try await readAudioInfo(source)
+	let old_cover = cover == nil && info.has_cover ? try await extractCover(of: source) : nil
+	defer { old_cover.map { try? FileManager.default.removeItem(at: $0) } }
+	var metadata = try (cover ?? old_cover).map { try oggCoverMetadata(Data(contentsOf: $0)) } ?? ";FFMETADATA1\n"
+	if keeps_chapters {
+		metadata += oggChapterMetadata(info.chapters)
 	}
-	guard try await readAudioInfo(source).has_cover else {
-		return nil
-	}
-	let picture_file = try await extractCover(of: source)
-	defer { try? FileManager.default.removeItem(at: picture_file) }
-	try oggCoverMetadata(Data(contentsOf: picture_file)).write(to: metadata_file, atomically: true, encoding: .utf8)
-	return metadata_file
+	let file = FileManager.default.temporaryDirectory.appendingPathComponent("trackget-metadata-\(UUID().uuidString).txt")
+	try metadata.write(to: file, atomically: true, encoding: .utf8)
+	return file
 }
 
 let front_cover = 3
@@ -169,9 +171,14 @@ func setTags(_ tags: [String: String], cover: URL? = nil, of file: URL) async th
 let technical_tags: Set = ["encoder", "major_brand", "minor_version", "compatible_brands", "handler_name", "vendor_id", "language", "creation_time", "duration"]
 private let trackget_tags: Set = ["title", "artist", "artists", "album", "album_artist", "date", "genre", "track", "disc"]
 
-// ffmpeg renames or drops some other tags without a sign, and joins repeated ones with a bare semicolon
+// ffmpeg renames or drops some other tags without a sign
 func tagsAtRisk(_ tags: [String: String]) -> [String] {
-	tags.filter { !technical_tags.contains($0.key) && (!trackget_tags.contains($0.key) || $0.value.contains(/;(?! )/)) }.keys.sorted()
+	(tags.keys.filter { !technical_tags.contains($0) && !trackget_tags.contains($0) } + joinedTags(tags)).sorted()
+}
+
+// ffmpeg joins repeated tags with a bare semicolon
+func joinedTags(_ tags: [String: String]) -> [String] {
+	tags.filter { trackget_tags.contains($0.key) && $0.value.contains(/;(?! )/) }.keys.sorted()
 }
 
 func lostTags(before: [String: String], after: [String: String]) -> [String] {
@@ -222,7 +229,7 @@ func readAudioInfo(_ file: URL) async throws -> AudioInfo {
 	var output = ""
 	let status = try await runProcess(
 		Tools.path("ffprobe"),
-		["-v", "error", "-show_chapters", "-show_entries", "format=duration:format_tags:stream=codec_type,width,height:stream_tags", "-of", "json", file.path]
+		["-v", "quiet", "-show_chapters", "-show_entries", "format=duration:format_tags:stream=codec_type,width,height:stream_tags", "-of", "json", file.path]
 	) { line in
 		output += line + "\n"
 	}
