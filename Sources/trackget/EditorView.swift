@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 struct EditorView: View {
 	@Bindable var editor: Editor
+	let can_convert: Bool
+	let converted: ([URL: URL]) -> Void
 	let saved: (URL) -> Void
 	@AppStorage("replace_thumbnails") private var replace_thumbnails = true
 	@State private var drop_targeted = false
@@ -42,6 +44,11 @@ struct EditorView: View {
 								.truncationMode(.middle)
 							Spacer()
 							suggestMenu
+							ConvertMenu(files: [editor.file].compactMap(\.self)) { format in
+								Task { converted(await editor.convert(to: format)) }
+							}
+							.menuStyle(.borderlessButton)
+							.disabled(!can_convert)
 							Button("Help", systemImage: "questionmark.circle") { show_help.toggle() }
 								.labelStyle(.iconOnly)
 								.buttonStyle(.borderless)

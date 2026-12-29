@@ -27,11 +27,11 @@ struct ContentView: View {
 					.tabItem { Text("Download") }
 					.tag(AppTab.download)
 
-				LibraryView(library: library, can_edit: !editor.busy, edit: edit)
+				LibraryView(library: library, can_edit: !editor.busy, edit: edit, converted: followFiles)
 					.tabItem { Text("Library") }
 					.tag(AppTab.library)
 
-				EditorView(editor: editor) { file in Task { await library.reload(file) } }
+				EditorView(editor: editor, can_convert: !library.busy, converted: followFiles) { file in Task { await library.reload(file) } }
 					.tabItem { Text("Edit") }
 					.tag(AppTab.edit)
 			}
@@ -84,6 +84,16 @@ struct ContentView: View {
 			_ = await (ytdlp_check, app_check)
 		}
 		.onDisappear { editor.close() }
+	}
+
+	private func followFiles(_ converted: [URL: URL]) {
+		editor.followFile(converted)
+		for (old_file, new_file) in converted {
+			library.followFile(old_file, to: new_file)
+		}
+		if let saved_file = model.saved_file, let new_file = converted[saved_file] {
+			model.saved_file = new_file
+		}
 	}
 
 	private func edit(_ file: URL) {

@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 struct LibrarySong: Identifiable {
-	let url: URL
+	var url: URL
 	let duration: Double
 	var tags: [String: String]
 	var has_video_thumbnail = false
@@ -15,6 +15,7 @@ struct LibrarySong: Identifiable {
 	var chosen_album: AppleAlbum?
 
 	var id: URL { url }
+	var type: String { url.pathExtension.lowercased() }
 	var file_name: String { url.deletingPathExtension().lastPathComponent }
 	var title: String { tags["title"] ?? file_name }
 	var artist: String { tags["artist"] ?? "" }
@@ -122,10 +123,11 @@ final class Library {
 	var busy = false
 	var progress: Double?
 	var status = ""
-	var searching = false
+	var can_stop = false
 	let genres: GenreList
 	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
 	@ObservationIgnored private let fetch_cover: (URL) async throws -> Data
+	@ObservationIgnored private let trash: (URL) throws -> Void
 	@ObservationIgnored private var limit: SearchLimit
 	@ObservationIgnored private var stop_requested = false
 
@@ -134,12 +136,14 @@ final class Library {
 		genres: GenreList,
 		limit: SearchLimit = SearchLimit(count: 18, window: .seconds(60)),
 		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
-		fetch_cover: @escaping (URL) async throws -> Data = fetchData
+		fetch_cover: @escaping (URL) async throws -> Data = fetchData,
+		trash: @escaping (URL) throws -> Void = moveToTrash
 	) {
 		self.genres = genres
 		self.limit = limit
 		self.find_match = find_match
 		self.fetch_cover = fetch_cover
+		self.trash = trash
 	}
 
 	var shown: [LibrarySong] {
@@ -167,7 +171,7 @@ final class Library {
 			return
 		}
 		busy = true
-		searching = true
+		can_stop = true
 		stop_requested = false
 		var searched: Set<URL> = []
 		var failure: String?
@@ -202,7 +206,7 @@ final class Library {
 			+ (undecided > 0 ? ", choose an album for \(undecided)" : "")
 			+ (failure.map { ". Stopped: \($0)" } ?? "")
 		progress = nil
-		searching = false
+		can_stop = false
 		busy = false
 	}
 
@@ -231,7 +235,7 @@ final class Library {
 		}
 	}
 
-	func stopSearching() {
+	func stop() {
 		stop_requested = true
 		status = "Stopping…"
 	}
@@ -281,7 +285,7 @@ final class Library {
 	}
 
 	func reload(_ file: URL) async {
-		guard let info = try? await readAudioInfo(file), let index = songs.firstIndex(where: { $0.url.resolvingSymlinksInPath() == file.resolvingSymlinksInPath() }) else {
+		guard let info = try? await readAudioInfo(file), let index = songIndex(of: file) else {
 			return
 		}
 		songs[index] = song(songs[index].url, info)
@@ -313,6 +317,54 @@ final class Library {
 		})
 		for index in songs.indices where applied.contains(songs[index].id) && !songs[index].has_details && !songs[index].needs_album_choice {
 			forgetDetails(at: index)
+		}
+	}
+
+	// Returns the new file of each converted song
+	func convertSelected(to format: AudioFormat) async -> [URL: URL] {
+		let chosen = selected.filter { !format.matches($0.url) }
+		guard !busy, !chosen.isEmpty else {
+			return [:]
+		}
+		busy = true
+		can_stop = true
+		stop_requested = false
+		var converted: [URL: URL] = [:]
+		var failure: String?
+		for (number, song) in chosen.enumerated() where !stop_requested {
+			status = "Converting \(number + 1) of \(chosen.count)…"
+			progress = Double(number) / Double(chosen.count)
+			do {
+				let new_file = try await convertSong(song.url, to: format, trash: trash)
+				converted[song.url] = new_file
+				followFile(song.url, to: new_file)
+			} catch {
+				failure = "\(song.url.lastPathComponent): \(error.localizedDescription)"
+			}
+		}
+		status = "Converted \(converted.count) of \(chosen.count) songs" + (failure.map { ". \($0)" } ?? "")
+		progress = nil
+		can_stop = false
+		busy = false
+		return converted
+	}
+
+	func followFile(_ old_file: URL, to new_file: URL) {
+		guard let index = songIndex(of: old_file) else {
+			return
+		}
+		selection.remove(songs[index].id)
+		songs[index].url = new_file
+		if songs[index].has_details {
+			selection.insert(new_file)
+		}
+	}
+
+	private func songIndex(of file: URL) -> Int? {
+		// Links in the path of a file that is already in the Trash cannot be resolved, but its folder still exists
+		let folder = file.deletingLastPathComponent().resolvingSymlinksInPath()
+		return songs.firstIndex {
+			$0.url.lastPathComponent == file.lastPathComponent && $0.url.deletingLastPathComponent().resolvingSymlinksInPath() == folder
 		}
 	}
 

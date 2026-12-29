@@ -59,15 +59,18 @@ final class Editor {
 
 	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
 	@ObservationIgnored private let fetch_cover: (URL) async throws -> Data
+	@ObservationIgnored private let trash: (URL) throws -> Void
 
 	init(
 		genres: GenreList = GenreList(),
 		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
-		fetch_cover: @escaping (URL) async throws -> Data = fetchData
+		fetch_cover: @escaping (URL) async throws -> Data = fetchData,
+		trash: @escaping (URL) throws -> Void = moveToTrash
 	) {
 		self.genres = genres
 		self.find_match = find_match
 		self.fetch_cover = fetch_cover
+		self.trash = trash
 	}
 
 	private static let fields: [(String, ReferenceWritableKeyPath<Editor, String>)] = [
@@ -185,6 +188,34 @@ final class Editor {
 			try? FileManager.default.removeItem(at: file)
 		}
 		temp_files = []
+	}
+
+	// The sound and the unsaved edits still fit the song after a conversion
+	func followFile(_ converted: [URL: URL]) {
+		if let file, let new_file = converted[file] {
+			self.file = new_file
+			status = "\(new_file.lastPathComponent), \(clockTime(duration))"
+			saved_file = nil
+		}
+	}
+
+	// Returns the new file of the song
+	func convert(to format: AudioFormat) async -> [URL: URL] {
+		guard let file, !busy else {
+			return [:]
+		}
+		busy = true
+		defer { busy = false }
+		status = "Converting to \(format.name)…"
+		do {
+			let new_file = try await convertSong(file, to: format, trash: trash)
+			followFile([file: new_file])
+			status = "Converted to \(new_file.lastPathComponent)"
+			return [file: new_file]
+		} catch {
+			status = error.localizedDescription
+			return [:]
+		}
 	}
 
 	func close() {

@@ -151,7 +151,7 @@ struct LibrarySearchTests {
 		library = self.library { title, _ in
 			searched.append(title)
 			if title == "One" {
-				library.stopSearching()
+				library.stop()
 			}
 			return rock
 		}
@@ -170,7 +170,7 @@ struct LibrarySearchTests {
 		var library: Library!
 		library = self.library { title, _ in
 			searched.append(title)
-			library.stopSearching()
+			library.stop()
 			return nil
 		}
 		library.selection = [library.songs[0].id, library.songs[2].id]
@@ -187,7 +187,7 @@ struct LibrarySearchTests {
 		while !library.status.contains("next search") && !library.status.hasPrefix("Found") {
 			await Task.yield()
 		}
-		library.stopSearching()
+		library.stop()
 		await search.value
 		#expect(genres(library) == ["Rock", "", ""])
 		#expect(!library.busy)

@@ -8,6 +8,7 @@ func writeAudio(
 	tags: [(String, String)],
 	cover: URL? = nil,
 	range: (Double, Double?)? = nil,
+	encoder: [String] = [],
 	log: (String) -> Void
 ) async throws {
 	let ext = target.pathExtension.lowercased()
@@ -38,13 +39,17 @@ func writeAudio(
 	} else if let cover {
 		arguments += ["-i", cover.path]
 	}
+	// Each file type has its own tag names, so a conversion writes only the given tags
+	if !encoder.isEmpty && cover_file == nil {
+		arguments += ["-map_metadata", "-1"]
+	}
 	arguments += ["-map", "0:a"]
 	if !is_ogg {
 		arguments += cover == nil
 			? ["-map", "0:v?"]
 			: ["-map", "1:v", "-disposition:v", "attached_pic", "-metadata:s:v", "comment=Cover (front)"]
 	}
-	arguments += ["-c", "copy"]
+	arguments += ["-c", "copy"] + encoder
 	if range != nil {
 		arguments += ["-map_chapters", "-1"]
 	}
@@ -161,7 +166,7 @@ func setTags(_ tags: [String: String], cover: URL? = nil, of file: URL) async th
 	_ = try file_manager.replaceItemAt(file, withItemAt: copy)
 }
 
-private let technical_tags: Set = ["encoder", "major_brand", "minor_version", "compatible_brands", "handler_name", "vendor_id", "language", "creation_time", "duration"]
+let technical_tags: Set = ["encoder", "major_brand", "minor_version", "compatible_brands", "handler_name", "vendor_id", "language", "creation_time", "duration"]
 private let trackget_tags: Set = ["title", "artist", "artists", "album", "album_artist", "date", "genre", "track", "disc"]
 
 // ffmpeg renames or drops some other tags without a sign, and joins repeated ones with a bare semicolon

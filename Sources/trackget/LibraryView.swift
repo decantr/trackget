@@ -4,6 +4,7 @@ struct LibraryView: View {
 	@Bindable var library: Library
 	let can_edit: Bool
 	let edit: (URL) -> Void
+	let converted: ([URL: URL]) -> Void
 	@AppStorage("output_folder") private var output_folder = defaultFolder().path
 	@AppStorage("library_folder") private var library_folder = ""
 	@AppStorage("replace_thumbnails") private var replace_thumbnails = true
@@ -77,6 +78,8 @@ struct LibraryView: View {
 					.width(min: 100, ideal: 150)
 					TableColumn("Artist", value: \.artist)
 						.width(min: 80, ideal: 110)
+					TableColumn("Type", value: \.type)
+						.width(40)
 					TableColumn("Missing") { song in
 						Text(song.missing_text).help(song.missing_text)
 					}
@@ -104,6 +107,10 @@ struct LibraryView: View {
 					Button(library.songs_to_search.isEmpty ? "Find Details" : "Find Details (\(library.songs_to_search.count))") { Task { await library.findDetails() } }
 						.disabled(library.songs_to_search.isEmpty)
 						.help("Searches Apple's music catalogue for the selected songs")
+					ConvertMenu(files: library.selected.map(\.url)) { format in
+						Task { converted(await library.convertSelected(to: format)) }
+					}
+					.disabled(!can_edit || library.selected.isEmpty)
 					Button(all_selected ? "Select None" : "Select All") {
 						library.selection = all_selected ? [] : Set(library.shown.map(\.id))
 					}
@@ -127,8 +134,8 @@ struct LibraryView: View {
 				.truncationMode(.middle)
 				.help(library.status)
 			Spacer()
-			if library.searching {
-				Button("Stop", action: library.stopSearching)
+			if library.can_stop {
+				Button("Stop", action: library.stop)
 			}
 			if !library.selected_details.isEmpty {
 				Button("Apply Details (\(library.selected_details.count))") {
