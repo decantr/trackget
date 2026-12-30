@@ -36,6 +36,19 @@ struct UpdatePromptTests {
 		#expect(model.ytdlp_action == action)
 	}
 
+	@Test func offersToInstallMissingToolsFirst() {
+		let model = model(installed: "")
+		model.was_ytdlp_checked = true
+		model.has_missing_tools = true
+		#expect(model.ytdlp_action == "Install missing tools")
+	}
+
+	@Test func isReadyOnlyWithAnUpdatedYtDlpThatStarts() {
+		#expect(model().is_ytdlp_ready)
+		#expect(!model(installed: "").is_ytdlp_ready)
+		#expect(!model(latest: "2026.12.20").is_ytdlp_ready)
+	}
+
 	@Test func doesNotDownloadWhileBusy() async {
 		let model = model()
 		let song = URL(fileURLWithPath: "/song.mp3")

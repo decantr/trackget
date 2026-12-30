@@ -58,6 +58,7 @@ final class Model {
 	var installed_version = ""
 	var latest_version: String?
 	var was_ytdlp_checked = false
+	var has_missing_tools = false
 	var app_update: AppRelease?
 	var update_declined = false
 	let genres: GenreList
@@ -79,9 +80,14 @@ final class Model {
 		return installed_version.compare(latest_version, options: .numeric) == .orderedAscending
 	}
 
+	var is_ytdlp_ready: Bool { !installed_version.isEmpty && !update_available }
+
 	var ytdlp_action: String? {
 		guard was_ytdlp_checked else {
 			return nil
+		}
+		if has_missing_tools {
+			return "Install missing tools"
 		}
 		if installed_version.isEmpty {
 			return "Reinstall yt-dlp"
@@ -205,6 +211,15 @@ final class Model {
 		}
 	}
 
+	func repairTools() async {
+		if has_missing_tools {
+			await prepareTools()
+			await checkYtDlpVersion()
+		} else {
+			await updateYtDlp()
+		}
+	}
+
 	func checkAppUpdate() async {
 		do {
 			app_update = try await Updater.latestRelease()
@@ -242,8 +257,9 @@ final class Model {
 
 	// Background checks must not overwrite the status of a running look-up or download
 	func checkYtDlpVersion() async {
+		has_missing_tools = !Tools.missing.isEmpty
 		// The status already says why the install failed
-		guard Tools.missing.isEmpty else {
+		guard !has_missing_tools else {
 			was_ytdlp_checked = true
 			return
 		}

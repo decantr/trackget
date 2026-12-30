@@ -185,7 +185,7 @@ struct DownloadView: View {
 
 	private func updateAndDownload() async {
 		await model.updateYtDlp()
-		if !model.update_available && model.can_download {
+		if model.is_ytdlp_ready && model.can_download {
 			await download()
 		}
 	}

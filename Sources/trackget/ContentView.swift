@@ -60,12 +60,12 @@ struct ContentView: View {
 			ToolbarItemGroup {
 				if let ytdlp_action = model.ytdlp_action {
 					Button {
-						Task { await model.updateYtDlp() }
+						Task { await model.repairTools() }
 					} label: {
 						Label(ytdlp_action, systemImage: model.update_available ? "arrow.down.circle.fill" : "arrow.triangle.2.circlepath")
 							.labelStyle(.titleAndIcon)
 					}
-					.help(model.installed_version.isEmpty ? "yt-dlp does not start" : "Installed: yt-dlp \(model.installed_version)")
+					.help(model.installed_version.isEmpty ? "TrackGet cannot download without this" : "Installed: yt-dlp \(model.installed_version)")
 					.disabled(model.busy)
 				}
 
