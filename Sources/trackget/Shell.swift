@@ -11,6 +11,10 @@ func runProcess(
 	_ arguments: [String],
 	onLine: (String) -> Void = { _ in }
 ) async throws -> Int32 {
+	guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+		let name = executable.lastPathComponent.replacing("yt-dlp_macos", with: "yt-dlp")
+		throw ShellError(message: "\(name) is missing, install the missing tools first")
+	}
 	let process = Process()
 	process.executableURL = executable
 	process.arguments = arguments

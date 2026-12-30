@@ -263,6 +263,7 @@ final class Model {
 			was_ytdlp_checked = true
 			return
 		}
+		was_ytdlp_checked = false
 		let text = await readYtDlpVersions()
 		if !busy {
 			status = text
@@ -530,6 +531,7 @@ final class Model {
 		} catch {
 			status = error.localizedDescription
 			appendLog("!! \(error.localizedDescription)")
+			has_missing_tools = !Tools.missing.isEmpty
 		}
 		busy = false
 	}

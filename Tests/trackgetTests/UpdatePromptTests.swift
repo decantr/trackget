@@ -70,6 +70,12 @@ struct UpdatePromptTests {
 		}
 	}
 
+	@Test func namesTheMissingTool() async {
+		await #expect { try await toolVersion(URL(fileURLWithPath: "/none/yt-dlp_macos")) } throws: {
+			$0.localizedDescription == "yt-dlp is missing, install the missing tools first"
+		}
+	}
+
 	@Test func asksForAppUpdate() {
 		let model = model()
 		let address = URL(fileURLWithPath: "/TrackGet.zip")
