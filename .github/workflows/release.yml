@@ -22,5 +22,6 @@ jobs:
           gh release create "$GITHUB_REF_NAME"
           build/TrackGet.zip build/TrackGet.zip.sha256
           --title "TrackGet $GITHUB_REF_NAME"
+          --notes "$(git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME")"
           --generate-notes
           --verify-tag
