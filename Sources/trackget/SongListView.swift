@@ -3,6 +3,7 @@ import SwiftUI
 struct SongListView: View {
 	@Bindable var model: Model
 	let list: SongList
+	let showLog: () -> Void
 
 	private var stage: LookupStage? { model.lookup_stage }
 
@@ -33,13 +34,14 @@ struct SongListView: View {
 				albumDetails
 			}
 		}
+		.disabled(model.busy)
 
 		if !list.songs.isEmpty {
 			Section {
 				ForEach(Array(list.songs.enumerated()), id: \.element.id) { index, song in
-					SongRow(song: song, number: list.numberLabel(at: index), kind: list.kind, can_choose: model.can_change_files, update: update) { album in
+					SongRow(song: song, number: list.numberLabel(at: index), kind: list.kind, is_busy: model.busy, can_choose: model.can_change_files, update: update, chooseAlbum: { album in
 						Task { await model.useAlbum(album, for: song.id) }
-					}
+					}, showLog: showLog)
 						.equatable()
 				}
 			} footer: {
@@ -89,12 +91,14 @@ private struct SongRow: View, Equatable {
 	let song: ListSong
 	let number: String
 	let kind: ListKind
+	let is_busy: Bool
 	let can_choose: Bool
 	let update: (ListSong) -> Void
 	let chooseAlbum: (AppleAlbum?) -> Void
+	let showLog: () -> Void
 
 	nonisolated static func == (one: SongRow, other: SongRow) -> Bool {
-		one.song == other.song && one.number == other.number && one.kind == other.kind && one.can_choose == other.can_choose
+		one.song == other.song && one.number == other.number && one.kind == other.kind && one.is_busy == other.is_busy && one.can_choose == other.can_choose
 	}
 
 	var body: some View {
@@ -105,13 +109,13 @@ private struct SongRow: View, Equatable {
 					.labelsHidden()
 				fields
 			}
-			.disabled(song.state == .saved)
+			.disabled(is_busy || song.state == .saved)
 			Group {
 				if kind == .playlist, song.state == .saved, let saved = song.saved, !saved.album_choices.isEmpty {
 					SongAlbumPicker(song: song, saved: saved, choose: chooseAlbum)
 						.disabled(!can_choose)
 				} else {
-					SongStateLabel(song: song, kind: kind)
+					SongStateLabel(song: song, kind: kind, showLog: showLog)
 				}
 			}
 			.frame(width: 130, alignment: .trailing)
@@ -183,6 +187,7 @@ struct LoadingRow: View {
 private struct SongStateLabel: View {
 	let song: ListSong
 	let kind: ListKind
+	let showLog: () -> Void
 
 	var body: some View {
 		switch song.state {
@@ -208,10 +213,14 @@ private struct SongStateLabel: View {
 					.help(song.album)
 			}
 		case .failed(let reason):
-			Text(reason)
-				.foregroundStyle(.red)
-				.lineLimit(1)
-				.help(reason)
+			Button(action: showLog) {
+				Text(reason)
+					.underline()
+					.lineLimit(1)
+			}
+			.buttonStyle(.plain)
+			.foregroundStyle(.red)
+			.help("\(reason). Click to open the log")
 		}
 	}
 }

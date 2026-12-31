@@ -722,6 +722,7 @@ final class Model {
 		var fields: [String: String] = [:]
 		var file_path: String?
 		var refused = false
+		var reason: String?
 		var removed: [Chapter] = []
 		var arguments = [
 			"--no-playlist", "--newline", "--progress", "--no-simulate",
@@ -753,6 +754,7 @@ final class Model {
 				removed = decodeChapters(String(line.dropFirst(10)))
 			} else if !readField(line, into: &fields) {
 				refused = refused || line.contains("HTTP Error 403")
+				reason = ytdlpError(line) ?? reason
 				appendLog(line)
 			}
 		}
@@ -761,7 +763,7 @@ final class Model {
 			if refused {
 				throw DownloadRefused()
 			}
-			throw ShellError(message: "yt-dlp failed, see log")
+			throw ShellError(message: reason ?? "yt-dlp failed, see log")
 		}
 		return FetchedAudio(file: URL(fileURLWithPath: file_path), removed: removed, fields: fields)
 	}
@@ -786,6 +788,14 @@ final class Model {
 	func appendLog(_ line: String) {
 		log += line + "\n"
 	}
+}
+
+// "ERROR: [youtube] dQw4w9WgXcQ: Video unavailable" gives "Video unavailable"
+func ytdlpError(_ line: String) -> String? {
+	guard line.hasPrefix("ERROR: ") else {
+		return nil
+	}
+	return String(line.dropFirst(7)).replacing(/^\[[^\]]+\]\s+([\w\-]{11}:\s+)?/, with: "")
 }
 
 private struct FetchedAudio {

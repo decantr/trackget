@@ -256,6 +256,7 @@ private final class FakeYtDlp {
 	var site_album = "Debut"
 	var refusals: [String: Int] = [:]
 	var broken: Set<String> = []
+	var error_line = ""
 	var opens_pages = true
 	var list_exit_code: Int32 = 0
 	var chapters = "NA"
@@ -294,6 +295,8 @@ private final class FakeYtDlp {
 			return 1
 		}
 		if broken.contains(title) {
+			onLine(error_line)
+			onLine("Deleting original file")
 			return 1
 		}
 		let folder = arguments[arguments.firstIndex(of: "-P")! + 1]
@@ -787,6 +790,23 @@ struct ListDownloadTests {
 		await download()
 		#expect(fake.downloads == ["One", "Two", "Three"])
 		#expect(model.list?.songs[0].state == .failed("yt-dlp failed, see log"))
+	}
+
+	@Test func failedSongShowsTheErrorOfYtDlp() async {
+		fake.broken = ["Two"]
+		fake.error_line = "ERROR: [youtube] dQw4w9WgXcQ: Video unavailable"
+		await lookUp(playlist_url)
+		await download()
+		#expect(model.list?.songs.map(\.state) == [.saved, .failed("Video unavailable"), .saved])
+	}
+
+	@Test(arguments: [
+		("ERROR: Postprocessing: Conversion failed!", "Postprocessing: Conversion failed!"),
+		("ERROR: [download] Got error: timed out", "Got error: timed out"),
+		("WARNING: [youtube] slow", nil),
+	])
+	func readsTheErrorOfYtDlp(line: String, reason: String?) {
+		#expect(ytdlpError(line) == reason)
 	}
 
 	@Test func waitsForTheSearchLimit() async {

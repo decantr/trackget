@@ -14,43 +14,39 @@ struct DownloadView: View {
 
 	var body: some View {
 		VStack(spacing: 0) {
-			Form {
-				Section {
-					HStack {
-						TextField("URL", text: $model.url, prompt: Text("https://…"))
-						Button("Paste", systemImage: "doc.on.clipboard", action: pasteURL)
-							.help("Paste URL from clipboard")
-							.disabled(model.busy)
-						Button("Look Up") { Task { await model.lookUp() } }
-							.disabled(model.busy || model.url.isEmpty)
-					}
-				}
-
-				if let list = model.list {
-					SongListView(model: model, list: list)
-				} else if let stage = model.lookup_stage {
-					loadingSection(stage)
-				} else {
-					songSection
-					if !model.track.title.isEmpty || !model.track.parts.isEmpty {
-						partsSection
-					}
-				}
-
-				Section {
-					ClickableDisclosure(title: "Log", is_expanded: $show_log) {
-						ScrollView {
-							Text(model.log)
-								.font(.system(.caption, design: .monospaced))
-								.textSelection(.enabled)
-								.frame(maxWidth: .infinity, alignment: .leading)
+			ScrollViewReader { page in
+				Form {
+					Section {
+						HStack {
+							TextField("URL", text: $model.url, prompt: Text("https://…"))
+							Button("Paste", systemImage: "doc.on.clipboard", action: pasteURL)
+								.help("Paste URL from clipboard")
+							Button("Look Up") { Task { await model.lookUp() } }
+								.disabled(model.url.isEmpty)
 						}
-						.frame(height: 160)
 					}
+					.disabled(model.busy)
+
+					if let list = model.list {
+						SongListView(model: model, list: list) { showLog(on: page) }
+					} else {
+						Group {
+							if let stage = model.lookup_stage {
+								loadingSection(stage)
+							} else {
+								songSection
+								if !model.track.title.isEmpty || !model.track.parts.isEmpty {
+									partsSection
+								}
+							}
+						}
+						.disabled(model.busy)
+					}
+
+					logSection
 				}
+				.formStyle(.grouped)
 			}
-			.formStyle(.grouped)
-			.disabled(model.busy)
 
 			footer
 		}
@@ -68,6 +64,31 @@ struct DownloadView: View {
 			Button("Cancel", role: .cancel) {}
 		} message: {
 			Text(update_message)
+		}
+	}
+
+	private var logSection: some View {
+		Section {
+			ClickableDisclosure(title: "Log", is_expanded: $show_log) {
+				ScrollView {
+					Text(model.log)
+						.font(.system(.caption, design: .monospaced))
+						.textSelection(.enabled)
+						.frame(maxWidth: .infinity, alignment: .leading)
+				}
+				.defaultScrollAnchor(.bottom)
+				.frame(height: 160)
+				.id("log")
+			}
+		}
+	}
+
+	private func showLog(on page: ScrollViewProxy) {
+		show_log = true
+		Task {
+			// The page can only scroll to the log after it is drawn
+			try? await Task.sleep(for: .milliseconds(100))
+			withAnimation { page.scrollTo("log", anchor: .bottom) }
 		}
 	}
 
