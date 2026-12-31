@@ -108,9 +108,100 @@ struct SongListTests {
 		}
 	}
 
+	@Test func usesPlacesOnTheAlbum() {
+		var list = SongList(kind: .album)
+		for title in ["One", "Two"] {
+			list.add(entry(title))
+		}
+		#expect(list.numberLabel(at: 1) == "2")
+		list.setPlaces([AlbumPlace(appleTrack("One", 5, disc: 2, discs: 2), is_one_disc: false), nil])
+		#expect([list.numberLabel(at: 0), list.numberLabel(at: 1)] == ["2-5", "–"])
+		let guess = TrackGuess(artist: "A", title: "One")
+		let numbers = [0, 1].map { index in
+			let track = list.albumTrack(at: index, guess: guess, details: Track())
+			return [track.track_number, track.disc_number]
+		}
+		#expect(numbers == [["5/9", "2/2"], ["", ""]])
+		list.setPlaces(nil)
+		#expect(list.numberLabel(at: 0) == "1")
+		#expect(list.songs[0].place == nil)
+	}
+
 	@Test func namesAlbumFolder() {
 		let folder = albumFolder(in: URL(fileURLWithPath: "/music"), artist: "AC/DC", album: "...And: More")
 		#expect(folder.path == "/music/AC-DC/_..And- More")
+	}
+}
+
+private func appleTrack(_ title: String, _ number: Int, disc: Int = 1, discs: Int = 1) -> AppleSong {
+	AppleSong(artistName: "A", trackName: title, primaryGenreName: nil, trackNumber: number, trackCount: 9, discNumber: disc, discCount: discs)
+}
+
+struct AlbumPlaceTests {
+	private func labels(_ titles: [String], _ tracks: [AppleSong], album: String = "Debut") -> [String?]? {
+		albumPlaces(of: titles, in: tracks, album: album)?.map { $0?.label }
+	}
+
+	@Test func nearestTrackWinsForTheSameTitle() {
+		let tracks = [appleTrack("In the Flesh?", 1, discs: 2), appleTrack("Mother", 2, discs: 2), appleTrack("Hey You", 1, disc: 2, discs: 2), appleTrack("In the Flesh", 2, disc: 2, discs: 2)]
+		#expect(labels(["In the Flesh?", "Mother", "Hey You", "In the Flesh"], tracks) == ["1-1", "1-2", "2-1", "2-2"])
+		#expect(labels(["Mother", "Hey You", "In the Flesh"], tracks) == ["1-2", "2-1", "2-2"])
+	}
+
+	@Test func usesEachTrackOnce() {
+		#expect(labels(["One", "One", "Two"], [appleTrack("One", 1), appleTrack("Two", 2), appleTrack("One", 3)]) == ["1", "3", "2"])
+	}
+
+	@Test func exactTitleWins() {
+		#expect(labels(["One (Part 2)", "One (Part 1)"], [appleTrack("One (Part 1)", 1), appleTrack("One (Part 2)", 2)]) == ["2", "1"])
+	}
+
+	@Test func leavesOutTheDiscOfBoxSet() {
+		let tracks = [appleTrack("Zero", 1, disc: 9, discs: 17), appleTrack("One", 1, disc: 10, discs: 17), appleTrack("Two", 2, disc: 10, discs: 17)]
+		let places = albumPlaces(of: ["One", "Two"], in: tracks, album: "Box")
+		#expect(places?.map { $0?.disc } == ["1/1", "1/1"])
+		#expect(places?.map { $0?.label } == ["1", "2"])
+	}
+
+	@Test func followsAppleAndNotTheListOrder() {
+		let tracks = [appleTrack("One", 1), appleTrack("Two", 2), appleTrack("Three", 3)]
+		#expect(labels(["Three", "One (Remastered 2011)", "Two (feat. B)"], tracks) == ["3", "1", "2"])
+	}
+
+	@Test func keepsRecordingsApart() {
+		let tracks = [appleTrack("One", 1), appleTrack("Two", 2), appleTrack("One (Live)", 3)]
+		#expect(labels(["One (Live)", "Two"], tracks) == ["3", "2"])
+		#expect(labels(["Two (Live)", "Two"], tracks) == [nil, "2"])
+		#expect(labels(["Two (Live)", "One"], tracks) == [nil, "1"])
+		#expect(labels(["One (Live at Wembley)", "Two (Live at Wembley)"], [tracks[0], tracks[1]], album: "Live") == ["1", "2"])
+	}
+
+	@Test func otherSpellingTakesItsPositionOnlyInTheSameEdition() {
+		let tracks = [appleTrack("One", 1), appleTrack("Two", 2), appleTrack("Three", 3)]
+		#expect(labels(["One", "Zwei", "Three"], tracks) == ["1", "2", "3"])
+		#expect(labels(["One", "Zwei", "Three", "Bonus"], tracks) == ["1", nil, "3", nil])
+	}
+
+	@Test func refusesAnotherAlbum() {
+		let tracks = [appleTrack("One", 1), appleTrack("Two", 2), appleTrack("Three", 3)]
+		#expect(labels(["One", "B", "C"], tracks) == nil)
+		#expect(labels(["One", "B"], tracks) == ["1", nil])
+		#expect(labels([], tracks) == nil)
+	}
+}
+
+@MainActor
+private final class FakeApple {
+	var tracks = [appleTrack("Three", 1, disc: 2, discs: 2), appleTrack("One", 1, discs: 2), appleTrack("Two", 2, discs: 2)]
+	var fails = false
+	var requested: [Int] = []
+
+	func find(_ id: Int) throws -> [AppleSong] {
+		requested.append(id)
+		if fails {
+			throw ShellError(message: "offline")
+		}
+		return tracks
 	}
 }
 
@@ -167,6 +258,7 @@ private final class FakeYtDlp {
 @MainActor
 struct ListDownloadTests {
 	private let fake = FakeYtDlp()
+	private let apple = FakeApple()
 	private let model: Model
 	private let folder: URL
 
@@ -177,7 +269,8 @@ struct ListDownloadTests {
 			genres: GenreList(defaults: nil),
 			retry_waits: [.zero, .zero],
 			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
-			find_match: { _, artist in AppleMatch(artist: artist, genre: "Alternative", albums: [album]) }
+			find_match: { _, artist in AppleMatch(artist: artist, genre: "Alternative", albums: [album]) },
+			find_tracks: { [apple] in try apple.find($0) }
 		)
 		fake.model = model
 	}
@@ -234,6 +327,59 @@ struct ListDownloadTests {
 		#expect(["album", "album_artist", "date", "genre", "track", "disc"].map { tags[$0] } == ["Debut", "Editors", "2007", "Alternative", "2/3", "1/1"])
 		#expect(model.status == "Saved 2 of 2 songs")
 		#expect(!model.can_download)
+	}
+
+	private func edition(_ name: String, id: Int?) -> AppleAlbum {
+		AppleAlbum(name: name, artist: "Editors", release_date: "2007", track_number: "", disc_count: 2, collection_id: id)
+	}
+
+	@Test func numbersAlbumWithOneRequest() async throws {
+		fake.list_id = album_id
+		await lookUp(album_url)
+		#expect(apple.requested.isEmpty)
+
+		await model.useListAlbum(edition("Debut", id: 7))
+		#expect(model.list?.songs.map { $0.place?.label } == ["1-1", "1-2", "2-1"])
+		await download()
+		#expect(apple.requested == [7])
+		let tags = try await readAudioInfo(folder.appendingPathComponent("Editors/Debut/Editors - Three (feat. Guest).mp3")).tags
+		#expect(["track", "disc"].map { tags[$0] } == ["1/9", "2/2"])
+
+		await model.useListAlbum(edition("Other", id: nil))
+		#expect(model.list?.has_places == false)
+		await model.useListAlbum(edition("Debut", id: 7))
+		#expect(model.list?.has_places == true)
+		#expect(apple.requested == [7])
+	}
+
+	@Test func numbersFollowTheListWithoutAppleTracks() async {
+		fake.list_id = album_id
+		await lookUp(album_url)
+		await model.useListAlbum(edition("Debut", id: 7))
+		apple.fails = true
+		await model.useListAlbum(edition("Deluxe", id: 8))
+		#expect(model.list?.has_places == false)
+		#expect(!model.busy && model.can_download)
+		apple.fails = false
+		apple.tracks = [appleTrack("X", 1)]
+		await model.useListAlbum(edition("Deluxe", id: 8))
+		#expect(model.list?.has_places == false)
+		#expect(model.status == "Track numbers follow the list")
+	}
+
+	@Test func lookUpNumbersTheAlbum() async {
+		fake.list_id = album_id
+		let album = edition("Debut", id: 7)
+		let model = Model(
+			genres: GenreList(defaults: nil),
+			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
+			find_match: { _, artist in AppleMatch(artist: artist, genre: nil, albums: [album]) },
+			find_tracks: { [apple] in try apple.find($0) }
+		)
+		model.url = album_url
+		await model.lookUp()
+		#expect(apple.requested == [7])
+		#expect(model.list?.songs.map { $0.place?.label } == ["1-1", "1-2", "2-1"])
 	}
 
 	@Test func savesPlaylistSongsWithTheirOwnDetails() async throws {

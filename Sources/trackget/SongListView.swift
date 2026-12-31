@@ -37,7 +37,7 @@ struct SongListView: View {
 		if !list.songs.isEmpty {
 			Section {
 				ForEach(Array(list.songs.enumerated()), id: \.element.id) { index, song in
-					SongRow(song: song, number: index + 1, kind: list.kind, update: update)
+					SongRow(song: song, number: list.numberLabel(at: index), kind: list.kind, update: update)
 						.equatable()
 				}
 			} footer: {
@@ -57,7 +57,9 @@ struct SongListView: View {
 		} else if model.track.album_choices.isEmpty {
 			TextField("Album", text: $model.track.album)
 		} else {
-			AlbumPicker(name: model.track.album, cover: model.track.cover_url, albums: model.track.album_choices, chosen: model.track.apple_album) { model.track.useAlbum($0) }
+			AlbumPicker(name: model.track.album, cover: model.track.cover_url, albums: model.track.album_choices, chosen: model.track.apple_album) { album in
+				Task { await model.useListAlbum(album) }
+			}
 		}
 		if stage != nil {
 			LoadingRow(label: "Album artist", text: model.track.artist)
@@ -80,7 +82,7 @@ struct SongListView: View {
 // Equatable, so the progress of one song does not draw all the others again
 private struct SongRow: View, Equatable {
 	let song: ListSong
-	let number: Int
+	let number: String
 	let kind: ListKind
 	let update: (ListSong) -> Void
 
@@ -94,10 +96,11 @@ private struct SongRow: View, Equatable {
 				.toggleStyle(.checkbox)
 				.labelsHidden()
 			if kind == .album {
-				Text("\(number)")
+				Text(number)
 					.monospacedDigit()
 					.foregroundStyle(.secondary)
-					.frame(width: 24, alignment: .trailing)
+					.frame(width: 34, alignment: .trailing)
+					.help(number == "–" ? "Apple's album does not have this song, so it gets no track number" : "")
 			}
 			TextField("Title", text: binding(\.title), prompt: Text("Title"))
 				.labelsHidden()

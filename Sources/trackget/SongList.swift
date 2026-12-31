@@ -41,6 +41,7 @@ struct ListSong: Identifiable, Equatable {
 	var title: String
 	var artist: String
 	var album = ""
+	var place: AlbumPlace?
 	var state = SongState.waiting
 	private var found: TrackGuess
 
@@ -66,6 +67,7 @@ struct SongList {
 	private(set) var kind: ListKind
 	var title = ""
 	var songs: [ListSong] = []
+	private(set) var has_places = false
 
 	init(kind: ListKind) {
 		self.kind = kind
@@ -104,14 +106,31 @@ struct SongList {
 		}
 	}
 
+	// Without places, the songs count through the list
+	mutating func setPlaces(_ places: [AlbumPlace?]?) {
+		has_places = places != nil
+		for index in songs.indices {
+			songs[index].place = places?[index]
+		}
+	}
+
+	func numberLabel(at index: Int) -> String {
+		has_places ? songs[index].place?.label ?? "–" : "\(index + 1)"
+	}
+
 	func albumTrack(at index: Int, guess: TrackGuess, details: Track) -> Track {
 		var track = details
 		track.title = guess.title
 		track.artist = guess.artist
 		track.artists = guess.artists.joined(separator: "; ")
-		track.track_number = "\(index + 1)/\(songs.count)"
-		// The list counts through all discs
-		track.disc_number = details.apple_album?.disc_count == 1 ? details.disc_number : ""
+		if has_places {
+			track.track_number = songs[index].place?.track ?? ""
+			track.disc_number = songs[index].place?.disc ?? ""
+		} else {
+			track.track_number = "\(index + 1)/\(songs.count)"
+			// The list counts through all discs
+			track.disc_number = details.apple_album?.disc_count == 1 ? details.disc_number : ""
+		}
 		track.parts = []
 		track.split_parts = false
 		track.chapter_count = 0

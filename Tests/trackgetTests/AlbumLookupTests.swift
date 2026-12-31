@@ -20,6 +20,12 @@ struct AlbumChoicesTests {
 		#expect(albums.first?.year == "1977")
 	}
 
+	@Test func keepsAlbumIDForItsTrackList() {
+		var dreams = song("A", "Dreams")
+		dreams.collectionId = 7
+		#expect(albumChoices(from: [dreams], title: "Dreams", artist: "A").first?.collection_id == 7)
+	}
+
 	@Test func readsAlbumArtistAndDiscs() {
 		let album = albumChoices(from: [song("A", "Dreams", by: "Various Artists", discs: 4)], title: "Dreams", artist: "A").first
 		#expect(album?.artist == "Various Artists")

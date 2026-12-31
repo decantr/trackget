@@ -68,19 +68,23 @@ final class Model {
 	@ObservationIgnored private let retry_waits: [Duration]
 	@ObservationIgnored private let run_ytdlp: RunYtDlp
 	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
+	@ObservationIgnored private let find_tracks: (Int) async throws -> [AppleSong]
+	@ObservationIgnored private var known_tracks: [Int: [AppleSong]] = [:]
 
 	init(
 		genres: GenreList,
 		limit: SearchLimit = SearchLimit(count: 18, window: .seconds(60)),
 		retry_waits: [Duration] = [.seconds(2), .seconds(5), .seconds(10)],
 		run_ytdlp: @escaping RunYtDlp = { try await runProcess(Tools.path("yt-dlp"), $0, onLine: $1) },
-		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) }
+		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
+		find_tracks: @escaping (Int) async throws -> [AppleSong] = appleAlbumTracks
 	) {
 		self.genres = genres
 		self.limit = limit
 		self.retry_waits = retry_waits
 		self.run_ytdlp = run_ytdlp
 		self.find_match = find_match
+		self.find_tracks = find_tracks
 	}
 
 	func followFile(_ old_file: URL, to new_file: URL) {
@@ -323,6 +327,36 @@ final class Model {
 		if trimmed(track.album_artist).isEmpty {
 			track.album_artist = trimmed(track.artist).isEmpty ? first.artist : track.artist
 		}
+		await findPlaces()
+	}
+
+	func useListAlbum(_ choice: AppleAlbum?) async {
+		track.useAlbum(choice)
+		await work("Finding track numbers") {
+			await self.findPlaces()
+			self.status = self.list?.has_places == true ? "Track numbers from \"\(self.track.album)\"" : "Track numbers follow the list"
+		}
+	}
+
+	// One request returns the whole album
+	private func findPlaces() async {
+		list?.setPlaces(nil)
+		guard let album = track.apple_album, let id = album.collection_id, let titles = list?.songs.map(\.title) else {
+			return
+		}
+		do {
+			if known_tracks[id] == nil {
+				try await waitForApple()
+				known_tracks[id] = try await find_tracks(id)
+			}
+			let places = albumPlaces(of: titles, in: known_tracks[id] ?? [], album: album.name)
+			if places == nil {
+				appendLog("!! The songs do not fit Apple's \"\(album.name)\", so track numbers follow the list")
+			}
+			list?.setPlaces(places)
+		} catch {
+			appendLog("!! Track number search failed: \(error.localizedDescription)")
+		}
 	}
 
 	private func lookUpTrack(_ address: String) async throws {
@@ -389,9 +423,13 @@ final class Model {
 	}
 
 	private func searchApple(title: String, artist: String) async throws -> AppleMatch? {
+		try await waitForApple()
+		return try await find_match(title, artist)
+	}
+
+	private func waitForApple() async throws {
 		try await Task.sleep(for: limit.wait(at: .now))
 		limit.record(at: .now)
-		return try await find_match(title, artist)
 	}
 
 	private func findAlbum(_ track: ResolvedTrack, video_title: String) async -> AppleAlbum? {

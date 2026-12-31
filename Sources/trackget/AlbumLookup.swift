@@ -8,6 +8,7 @@ struct AppleAlbum: Equatable, Identifiable {
 	let track_number: String
 	let disc_count: Int
 	var disc_number = ""
+	var collection_id: Int?
 	var cover_url: URL?
 	var is_same_recording = true
 	var seconds: Double?
@@ -57,6 +58,7 @@ func albumChoices(from songs: [AppleSong], title: String, artist: String) -> [Ap
 			track_number: is_other_track || is_part ? "" : number,
 			disc_count: song.discCount ?? 1,
 			disc_number: is_other_track || is_part ? "" : numberWithTotal(song.discNumber, song.discCount),
+			collection_id: song.collectionId,
 			cover_url: song.artworkUrl100.flatMap { URL(string: $0.replacingOccurrences(of: "100x100", with: "1200x1200")) },
 			is_same_recording: matchKey(withoutCredits(song.trackName)) == wanted_title && !hasVersionNote(song.trackName),
 			seconds: song.trackTimeMillis.map { Double($0) / 1000 },
@@ -74,6 +76,51 @@ func albumChoices(from songs: [AppleSong], title: String, artist: String) -> [Ap
 		}
 	}
 	return choices
+}
+
+struct AlbumPlace: Equatable {
+	let track: String
+	let disc: String
+	let label: String
+
+	init(_ song: AppleSong, is_one_disc: Bool) {
+		track = numberWithTotal(song.trackNumber, song.trackCount)
+		disc = is_one_disc ? "1/1" : numberWithTotal(song.discNumber, song.discCount)
+		let number = song.trackNumber.map(String.init) ?? ""
+		label = is_one_disc ? number : "\(song.discNumber ?? 1)-\(number)"
+	}
+}
+
+// Returns nil when the titles show that this is another edition of the album
+func albumPlaces(of titles: [String], in tracks: [AppleSong], album: String) -> [AlbumPlace?]? {
+	var unused = Set(tracks.indices)
+	var found: [Int?] = titles.map { _ in nil }
+
+	func match(by key: (String) -> String) {
+		let track_keys = tracks.map { key($0.trackName) }
+		for (index, title_key) in titles.map(key).enumerated() where found[index] == nil {
+			// An album can have the same title twice, such as "In the Flesh?" and "In the Flesh"
+			let nearest = unused.filter { track_keys[$0] == title_key }.min { (abs($0 - index), $0) < (abs($1 - index), $1) }
+			if let nearest {
+				found[index] = nearest
+				unused.remove(nearest)
+			}
+		}
+	}
+
+	match { matchKey(withoutCredits($0)) }
+	match { ([matchKey(withoutVersionNotes($0))] + recordingWords("\($0) \(album)").sorted()).joined(separator: " ") }
+	guard !titles.isEmpty, found.count(where: { $0 != nil }) * 2 >= titles.count else {
+		return nil
+	}
+	if titles.count == tracks.count {
+		for index in titles.indices where found[index] == nil && unused.contains(index) {
+			found[index] = index
+		}
+	}
+	// Apple's album can be a box set that has this album as one of its discs
+	let discs = Set(found.compactMap { $0 }.map { tracks[$0].discNumber })
+	return found.map { $0.map { AlbumPlace(tracks[$0], is_one_disc: discs.count == 1) } }
 }
 
 private func numberWithTotal(_ number: Int?, _ total: Int?) -> String {
