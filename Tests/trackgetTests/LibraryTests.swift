@@ -102,7 +102,7 @@ struct SearchLimitTests {
 
 @MainActor
 struct AppleLimitTests {
-	@Test func sharedLimitCountsEveryTab() async {
+	@Test func waitsUntilStoppedWhenTheLimitIsReached() async {
 		let limit = AppleLimit(SearchLimit(count: 1, window: .seconds(60)))
 		#expect(await limit.waitForTurn { _ in })
 		var reasons: [String] = []

@@ -200,7 +200,7 @@ private struct SongStateLabel: View {
 			if kind == .playlist && song.album.isEmpty {
 				Label("No album", systemImage: "checkmark")
 					.foregroundStyle(.orange)
-					.help("Saved. Apple does not know this song, but you can type an album in the Edit tab")
+					.help("Saved without an album. You can type one in the Edit tab")
 			} else {
 				Label(kind == .playlist ? song.album : "Saved", systemImage: "checkmark")
 					.foregroundStyle(.green)

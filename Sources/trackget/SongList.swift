@@ -76,6 +76,7 @@ struct SongList {
 	var title = ""
 	var songs: [ListSong] = []
 	var is_incomplete = false
+	var has_details = false
 	private(set) var has_places = false
 
 	init(kind: ListKind) {

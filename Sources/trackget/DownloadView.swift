@@ -195,7 +195,7 @@ struct DownloadView: View {
 			}
 			if model.can_stop {
 				Button("Stop", action: model.stop)
-					.help("Finishes the current song first")
+					.help(model.is_saving_list ? "Finishes the current song first" : "Continues without the details from Apple")
 			}
 			if model.can_download && model.list?.kind != .playlist && trimmed(model.track.genre).isEmpty {
 				NoGenreWarning()

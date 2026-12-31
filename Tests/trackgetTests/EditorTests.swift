@@ -277,8 +277,7 @@ struct EditorSaveTests {
 		if stops {
 			editor.stopWaiting()
 		} else {
-			try await setTags(["title": "Tusk"], of: song)
-			await editor.followFile(song, to: song)
+			editor.title = "Tusk"
 		}
 		await search.value
 		#expect(searched == (stops ? [] : ["Tusk"]))
