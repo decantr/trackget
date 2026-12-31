@@ -175,27 +175,14 @@ struct LibraryView: View {
 private struct LibraryAlbumPicker: View {
 	let song: LibrarySong
 	let choose: (AppleAlbum?) -> Void
-	@State private var show_choices = false
 
 	var body: some View {
 		if !song.album_choices.isEmpty {
-			Button { show_choices = true } label: {
-				HStack {
-					Text(song.album_summary.isEmpty ? "Choose from \(song.album_choices.count)…" : song.album_summary)
-						.foregroundStyle(song.needs_album_choice ? .orange : .primary)
-					Image(systemName: "chevron.up.chevron.down")
-						.foregroundStyle(.secondary)
-				}
-				.contentShape(Rectangle())
+			AlbumMenu(albums: song.album_choices, chosen: song.chosen_album, choose: choose) {
+				Text(song.album_summary.isEmpty ? "Choose from \(song.album_choices.count)…" : song.album_summary)
+					.foregroundStyle(song.needs_album_choice ? .orange : .primary)
 			}
-			.buttonStyle(.plain)
 			.help(song.album_summary)
-			.popover(isPresented: $show_choices, arrowEdge: .trailing) {
-				AlbumChoices(albums: song.album_choices, chosen: song.chosen_album) { album in
-					choose(album)
-					show_choices = false
-				}
-			}
 		}
 	}
 }

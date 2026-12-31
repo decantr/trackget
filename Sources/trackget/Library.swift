@@ -69,10 +69,7 @@ private func leadingNumber(_ text: String?) -> Int? {
 func newTags(for song: LibrarySong, genre: String, album: AppleAlbum?) -> [String: String] {
 	var found = ["genre": genre]
 	if let album {
-		found.merge([
-			"album": album.name, "album_artist": album.artist, "date": album.year,
-			"track": album.track(ofPart: song.title), "disc": album.disc_number,
-		]) { $1 }
+		found.merge(albumTags(album, title: song.title)) { $1 }
 		// Another track or disc number means another edition
 		if !song.replaces_tags, !song.isMissing("track"), leadingNumber(song.tags["track"]) != leadingNumber(album.track_number) {
 			found["disc"] = nil
@@ -134,14 +131,13 @@ final class Library {
 	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
 	@ObservationIgnored private let fetch_cover: (URL) async throws -> Data
 	@ObservationIgnored private let trash: (URL) throws -> Void
-	@ObservationIgnored private var limit: SearchLimit
+	private let limit: AppleLimit
 	@ObservationIgnored private var stop_requested = false
 
-	// Apple allows about 20 searches a minute
 	init(
 		genres: GenreList,
 		lock: WriteLock = WriteLock(),
-		limit: SearchLimit = SearchLimit(count: 18, window: .seconds(60)),
+		limit: AppleLimit = AppleLimit(),
 		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
 		fetch_cover: @escaping (URL) async throws -> Data = fetchData,
 		trash: @escaping (URL) throws -> Void = moveToTrash
@@ -187,8 +183,10 @@ final class Library {
 		var failure: String?
 		for (checked, id) in waiting.map(\.id).enumerated() {
 			progress = Double(checked) / Double(waiting.count)
-			await waitForLimit(checked: checked, of: waiting.count)
-			if stop_requested {
+			let has_turn = await limit.waitForTurn(shouldStop: { stop_requested }) { reason in
+				status = "Checked \(checked) of \(waiting.count). \(reason)"
+			}
+			guard has_turn else {
 				break
 			}
 			// The Edit tab can save or convert a song during the search
@@ -196,7 +194,6 @@ final class Library {
 				continue
 			}
 			status = "Finding details \(checked + 1) of \(waiting.count)…"
-			limit.record(at: .now)
 			do {
 				let match = try await find_match(song.whole_song ?? song.title, song.artist)
 				let album = await findAlbum(for: song, in: match?.albums ?? [])
@@ -223,18 +220,6 @@ final class Library {
 		progress = nil
 		can_stop = false
 		busy = false
-	}
-
-	private func waitForLimit(checked: Int, of total: Int) async {
-		while !stop_requested {
-			let wait = limit.wait(at: .now)
-			if wait == .zero {
-				return
-			}
-			status = "Checked \(checked) of \(total). Apple allows the next search in \(wait.components.seconds + 1) s…"
-			// Short steps, so Stop works during the wait
-			try? await Task.sleep(for: min(wait, .milliseconds(500)))
-		}
 	}
 
 	func useAlbum(_ album: AppleAlbum?, for song: LibrarySong) {
@@ -410,7 +395,7 @@ final class Library {
 			status = "Tagging \(number + 1) of \(chosen.count)…"
 			progress = Double(number) / Double(chosen.count)
 			do {
-				let cover = try await saveCover(cover_url)
+				let cover = try await downloadCover(cover_url, fetch: fetch_cover)
 				defer { cover.map { try? FileManager.default.removeItem(at: $0) } }
 				try await setTags(tags, cover: cover, of: song.url)
 				finish(song, with: tags, new_cover: cover != nil)
@@ -424,13 +409,6 @@ final class Library {
 		progress = nil
 		lock.is_held = false
 		busy = false
-	}
-
-	private func saveCover(_ url: URL?) async throws -> URL? {
-		guard let url else {
-			return nil
-		}
-		return try await coverFile(fetch_cover(url))
 	}
 
 	private func finish(_ song: LibrarySong, with tags: [String: String], new_cover: Bool) {

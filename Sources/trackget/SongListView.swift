@@ -62,6 +62,9 @@ struct SongListView: View {
 			AlbumPicker(name: model.track.album, cover: model.track.cover_url, albums: model.track.album_choices, chosen: model.track.apple_album) { album in
 				Task { await model.useListAlbum(album) }
 			}
+			if model.track.apple_album == nil {
+				TextField("Album name", text: $model.track.album)
+			}
 		}
 		if stage != nil {
 			LoadingRow(label: "Album artist", text: model.track.artist)
@@ -148,30 +151,17 @@ private struct SongAlbumPicker: View {
 	let song: ListSong
 	let saved: SavedSong
 	let choose: (AppleAlbum?) -> Void
-	@State private var show_choices = false
 
 	var body: some View {
-		Button { show_choices = true } label: {
-			HStack(spacing: 4) {
-				if !song.album.isEmpty {
-					Image(systemName: "checkmark")
-				}
-				Text(song.album.isEmpty ? "Choose album…" : song.album)
-					.lineLimit(1)
-				Image(systemName: "chevron.up.chevron.down")
-					.foregroundStyle(.secondary)
+		AlbumMenu(albums: saved.album_choices, chosen: saved.apple_album, choose: choose) {
+			if !song.album.isEmpty {
+				Image(systemName: "checkmark")
 			}
-			.foregroundStyle(song.album.isEmpty ? .orange : .green)
-			.contentShape(Rectangle())
+			Text(song.album.isEmpty ? "Choose album…" : song.album)
+				.lineLimit(1)
 		}
-		.buttonStyle(.plain)
+		.foregroundStyle(song.album.isEmpty ? .orange : .green)
 		.help(song.album.isEmpty ? "Saved without an album. Choose one to add it to the file" : "\(song.album). Choose another album to change the file")
-		.popover(isPresented: $show_choices, arrowEdge: .trailing) {
-			AlbumChoices(albums: saved.album_choices, chosen: saved.apple_album) { album in
-				show_choices = false
-				choose(album)
-			}
-		}
 	}
 }
 

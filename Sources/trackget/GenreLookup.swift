@@ -40,20 +40,23 @@ func appleMatch(title: String, artist: String) async throws -> AppleMatch? {
 	return pickMatch(from: response.results, title: title, artist: artist)
 }
 
-func appleAlbumTracks(_ collection_id: Int) async throws -> [AppleSong] {
+struct AlbumReply: Decodable {
 	// The first result is the album itself, which has no track name
-	struct Entry: Decodable {
+	private struct Entry: Decodable {
 		let song: AppleSong?
 
 		init(from decoder: Decoder) throws {
 			song = try? AppleSong(from: decoder)
 		}
 	}
-	struct Response: Decodable {
-		let results: [Entry]
-	}
-	let response: Response = try await fetchJSON("https://itunes.apple.com/lookup?id=\(collection_id)&entity=song&limit=200")
-	return response.results.compactMap(\.song)
+
+	private let results: [Entry]
+	var songs: [AppleSong] { results.compactMap(\.song) }
+}
+
+func appleAlbumTracks(_ collection_id: Int) async throws -> [AppleSong] {
+	let reply: AlbumReply = try await fetchJSON("https://itunes.apple.com/lookup?id=\(collection_id)&entity=song&limit=200")
+	return reply.songs
 }
 
 // The same song can be on many albums with different genres, so the most common one wins

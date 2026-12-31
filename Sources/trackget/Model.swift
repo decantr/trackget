@@ -66,7 +66,7 @@ final class Model {
 	private let lock: WriteLock
 	@ObservationIgnored var file_changed: (URL, URL) async -> Void = { _, _ in }
 	@ObservationIgnored private var stop_requested = false
-	@ObservationIgnored private var limit: SearchLimit
+	private let limit: AppleLimit
 	@ObservationIgnored private let retry_waits: [Duration]
 	@ObservationIgnored private let run_ytdlp: RunYtDlp
 	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
@@ -77,7 +77,7 @@ final class Model {
 	init(
 		genres: GenreList,
 		lock: WriteLock = WriteLock(),
-		limit: SearchLimit = SearchLimit(count: 18, window: .seconds(60)),
+		limit: AppleLimit = AppleLimit(),
 		retry_waits: [Duration] = [.seconds(2), .seconds(5), .seconds(10)],
 		run_ytdlp: @escaping RunYtDlp = { try await runProcess(Tools.path("yt-dlp"), $0, onLine: $1) },
 		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
@@ -284,14 +284,14 @@ final class Model {
 		lookup_stage = .list
 		status = "Reading the song list…"
 		track = Track()
-		list = SongList(kind: address.contains("list=OLAK5uy_") || address.contains("/browse/") ? .album : .playlist)
+		list = SongList(kind: listKind(of: address))
 		let arguments = [
 			"--flat-playlist", "--lazy-playlist", "--no-warnings",
 			"--print", "[song] %(.{url,title,uploader,channel,duration,playlist_title,playlist_id})j",
 			address,
 		]
 		var found = SongList(kind: .playlist)
-		_ = try await run_ytdlp(arguments) { line in
+		let exit_code = try await run_ytdlp(arguments) { line in
 			if line.hasPrefix("[song] "), let entry = try? JSONDecoder().decode(ListEntry.self, from: Data(line.dropFirst(7).utf8)) {
 				found.add(entry)
 				// Drawing the list after each song makes a long list slow
@@ -305,16 +305,22 @@ final class Model {
 		guard !found.songs.isEmpty else {
 			throw ShellError(message: "No songs found in this list, see log")
 		}
+		found.is_incomplete = exit_code != 0
 		list = found
 		if found.kind == .album {
 			await lookUpAlbum()
 		}
 		status = "Found \"\(found.title)\", \(found.songs.count) songs"
+			+ (found.is_incomplete ? ". Some songs can be missing, see log" : "")
 	}
 
 	func setListKind(_ kind: ListKind) async {
 		list?.setKind(kind)
-		guard kind == .album, trimmed(track.album).isEmpty else {
+		guard kind == .album else {
+			return
+		}
+		guard trimmed(track.album).isEmpty else {
+			list?.useSpelling(of: track.artist)
 			return
 		}
 		await work("Finding album details") {
@@ -335,24 +341,28 @@ final class Model {
 		} catch {
 			appendLog("!! Album look up failed: \(error.localizedDescription)")
 		}
+		fillAlbumNames()
+		await findPlaces()
+	}
+
+	private func fillAlbumNames() {
 		if trimmed(track.album).isEmpty {
-			track.useAlbum(nil, named: list.title)
+			track.useAlbum(nil, named: list?.title)
 		}
 		if trimmed(track.album_artist).isEmpty {
-			track.album_artist = trimmed(track.artist).isEmpty ? first.artist : track.artist
+			track.album_artist = trimmed(track.artist).isEmpty ? list?.songs.first(where: \.include)?.artist ?? "" : track.artist
 		}
-		await findPlaces()
 	}
 
 	func useListAlbum(_ choice: AppleAlbum?) async {
 		track.useAlbum(choice)
+		fillAlbumNames()
 		await work("Finding track numbers") {
 			await self.findPlaces()
 			self.status = self.list?.has_places == true ? "Track numbers from \"\(self.track.album)\"" : "Track numbers follow the list"
 		}
 	}
 
-	// One request returns the whole album
 	private func findPlaces() async {
 		list?.setPlaces(nil)
 		guard let album = track.apple_album, let id = album.collection_id, let titles = list?.songs.map(\.title) else {
@@ -442,8 +452,12 @@ final class Model {
 	}
 
 	private func waitForApple() async throws {
-		try await Task.sleep(for: limit.wait(at: .now))
-		limit.record(at: .now)
+		let old_status = status
+		let has_turn = await limit.waitForTurn(shouldStop: { stop_requested }) { status = $0 }
+		guard has_turn else {
+			throw ShellError(message: "Stopped before the search")
+		}
+		status = old_status
 	}
 
 	private func findAlbum(_ track: ResolvedTrack, video_title: String) async -> AppleAlbum? {
@@ -460,7 +474,6 @@ final class Model {
 			return
 		}
 		track.genre = genres.matched(track.genre)
-		stop_requested = false
 		if list != nil {
 			await work("Downloading the list") {
 				await self.saveList(to: folder, format: format, remove_non_music: remove_non_music)
@@ -483,7 +496,9 @@ final class Model {
 					break
 				}
 			}
-			try await self.saveTrack(self.track, from: audio, temp_dir: temp_dir, to: folder)
+			let cover = await self.fetchCover(self.track.cover_url)
+			defer { cover.map { try? FileManager.default.removeItem(at: $0) } }
+			try await self.saveTrack(self.track, from: audio, cover: cover, to: folder)
 		}
 	}
 
@@ -499,12 +514,14 @@ final class Model {
 			progress = nil
 		}
 		let waiting = list?.waiting ?? []
+		let album_cover = list?.kind == .album ? await fetchCover(track.cover_url) : nil
+		defer { album_cover.map { try? FileManager.default.removeItem(at: $0) } }
 		var saved = 0
 		for (number, song) in waiting.enumerated() where !stop_requested {
 			progress = Double(number) / Double(waiting.count)
 			status = "Downloading \(number + 1) of \(waiting.count): \(song.title)…"
 			do {
-				try await saveSong(song, to: folder, format: format, remove_non_music: remove_non_music)
+				try await saveSong(song, album_cover: album_cover, to: folder, format: format, remove_non_music: remove_non_music)
 				setState(.saved, of: song.id)
 				saved += 1
 			} catch {
@@ -518,7 +535,7 @@ final class Model {
 			+ (undecided > 0 ? ", choose an album for \(undecided)" : "")
 	}
 
-	private func saveSong(_ song: ListSong, to folder: URL, format: AudioFormat, remove_non_music: Bool) async throws {
+	private func saveSong(_ song: ListSong, album_cover: URL?, to folder: URL, format: AudioFormat, remove_non_music: Bool) async throws {
 		guard let list, let index = list.songs.firstIndex(where: { $0.id == song.id }) else {
 			return
 		}
@@ -540,12 +557,15 @@ final class Model {
 		} else {
 			song_track = await detailedTrack(audio.fields, named: named)
 		}
-		try await saveTrack(song_track, from: audio, temp_dir: temp_dir, to: target_folder)
+		let song_cover = list.kind == .playlist ? await fetchCover(song_track.cover_url) : nil
+		defer { song_cover.map { try? FileManager.default.removeItem(at: $0) } }
+		try await saveTrack(song_track, from: audio, cover: album_cover ?? song_cover, to: target_folder)
 		self.list?.songs[index].title = song_track.title
 		self.list?.songs[index].artist = song_track.artist
 		self.list?.songs[index].album = song_track.album
 		self.list?.songs[index].saved = saved_file.map {
-			SavedSong(file: $0, album_choices: song_track.album_choices, apple_album: song_track.apple_album)
+			// The choices of an album have the track number of its first song
+			SavedSong(file: $0, album_choices: list.kind == .playlist ? song_track.album_choices : [], apple_album: song_track.apple_album)
 		}
 	}
 
@@ -556,10 +576,7 @@ final class Model {
 		lock.is_held = true
 		defer { lock.is_held = false }
 		await work("Changing the album of \(song.title)") {
-			var cover: URL?
-			if let cover_url = choice?.cover_url {
-				cover = try await coverFile(self.fetch_cover(cover_url))
-			}
+			let cover = try await downloadCover(choice?.cover_url, fetch: self.fetch_cover)
 			defer { cover.map { try? FileManager.default.removeItem(at: $0) } }
 			try await setTags(albumTags(choice, title: song.title), cover: cover, of: file)
 			if let index = self.list?.songs.firstIndex(where: { $0.id == id }) {
@@ -578,7 +595,7 @@ final class Model {
 		list?.songs[index].state = state
 	}
 
-	private func saveTrack(_ track: Track, from audio: FetchedAudio, temp_dir: URL, to folder: URL) async throws {
+	private func saveTrack(_ track: Track, from audio: FetchedAudio, cover: URL?, to folder: URL) async throws {
 		let source = audio.file
 		if list == nil {
 			status = "Tagging…"
@@ -586,7 +603,6 @@ final class Model {
 		}
 		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
-		let cover = await fetchCover(track.cover_url, into: temp_dir)
 		if track.split_parts {
 			try await saveParts(of: track, from: source, cover: cover, removed: audio.removed, to: folder)
 			genres.remember(track.genre)
@@ -601,14 +617,9 @@ final class Model {
 		}
 	}
 
-	private func fetchCover(_ cover_url: URL?, into folder: URL) async -> URL? {
-		guard let cover_url else {
-			return nil
-		}
+	private func fetchCover(_ cover_url: URL?) async -> URL? {
 		do {
-			let file = folder.appendingPathComponent("apple-cover.jpg")
-			try await fetch_cover(cover_url).write(to: file)
-			return file
+			return try await downloadCover(cover_url, fetch: fetch_cover)
 		} catch {
 			appendLog("!! Kept the video thumbnail, because the album cover failed: \(error.localizedDescription)")
 			return nil
@@ -712,6 +723,7 @@ final class Model {
 
 	private func work(_ label: String, _ body: @MainActor () async throws -> Void) async {
 		busy = true
+		stop_requested = false
 		progress = nil
 		status = "\(label)…"
 		appendLog("== \(label)")

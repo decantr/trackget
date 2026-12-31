@@ -7,28 +7,41 @@ struct AlbumPicker: View {
 	let albums: [AppleAlbum]
 	let chosen: AppleAlbum?
 	let choose: (AppleAlbum?) -> Void
-	@State private var show_choices = false
 
 	var body: some View {
 		LabeledContent(label) {
-			Button { show_choices = true } label: {
-				HStack {
-					if let cover {
-						AlbumCover(url: cover, size: 48)
-					}
-					Text(name.isEmpty ? "Choose…" : name)
-						.lineLimit(2)
-					Image(systemName: "chevron.up.chevron.down")
-						.foregroundStyle(.secondary)
+			AlbumMenu(albums: albums, chosen: chosen, choose: choose) {
+				if let cover {
+					AlbumCover(url: cover, size: 48)
 				}
-				.contentShape(Rectangle())
+				Text(name.isEmpty ? "Choose…" : name)
+					.lineLimit(2)
 			}
-			.buttonStyle(.plain)
-			.popover(isPresented: $show_choices, arrowEdge: .trailing) {
-				AlbumChoices(albums: albums, chosen: chosen) { album in
-					choose(album)
-					show_choices = false
-				}
+		}
+	}
+}
+
+struct AlbumMenu<Content: View>: View {
+	let albums: [AppleAlbum]
+	let chosen: AppleAlbum?
+	let choose: (AppleAlbum?) -> Void
+	@ViewBuilder let content: () -> Content
+	@State private var show_choices = false
+
+	var body: some View {
+		Button { show_choices = true } label: {
+			HStack {
+				content()
+				Image(systemName: "chevron.up.chevron.down")
+					.foregroundStyle(.secondary)
+			}
+			.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+		.popover(isPresented: $show_choices, arrowEdge: .trailing) {
+			AlbumChoices(albums: albums, chosen: chosen) { album in
+				choose(album)
+				show_choices = false
 			}
 		}
 	}

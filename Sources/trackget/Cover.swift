@@ -14,6 +14,14 @@ func coverFile(_ picture: Data) throws -> URL {
 }
 
 @MainActor
+func downloadCover(_ url: URL?, fetch: (URL) async throws -> Data) async throws -> URL? {
+	guard let url else {
+		return nil
+	}
+	return try await coverFile(fetch(url))
+}
+
+@MainActor
 func extractCover(of source: URL) async throws -> URL {
 	let file = FileManager.default.temporaryDirectory.appendingPathComponent("trackget-cover-\(UUID().uuidString).jpg")
 	let status = try await runProcess(

@@ -29,6 +29,13 @@ struct ListAddressTests {
 	}
 }
 
+struct ListKindTests {
+	@Test(arguments: [(album_url, ListKind.album), ("https://music.youtube.com/browse/MPREb_abc", .album), (playlist_url, .playlist)])
+	func readsKindFromTheAddress(address: String, kind: ListKind) {
+		#expect(listKind(of: address) == kind)
+	}
+}
+
 struct SongListTests {
 	@Test func readsAlbumFromListID() {
 		var list = SongList(kind: .playlist)
@@ -137,6 +144,28 @@ private func appleTrack(_ title: String, _ number: Int, disc: Int = 1, discs: In
 	AppleSong(artistName: "A", trackName: title, primaryGenreName: nil, trackNumber: number, trackCount: 9, discNumber: disc, discCount: discs)
 }
 
+struct AlbumReplyTests {
+	@Test func skipsTheAlbumItself() throws {
+		let json = """
+		{"resultCount": 3, "results": [
+			{"wrapperType": "collection", "collectionId": 7, "artistName": "A", "collectionName": "Debut", "trackCount": 2},
+			{"wrapperType": "track", "collectionId": 7, "artistName": "A", "trackName": "One", "trackNumber": 1, "trackCount": 2, "discNumber": 1, "discCount": 1},
+			{"wrapperType": "track", "collectionId": 7, "artistName": "A", "trackName": "Two", "trackNumber": 2, "trackCount": 2, "discNumber": 1, "discCount": 1}
+		]}
+		"""
+		let songs = try JSONDecoder().decode(AlbumReply.self, from: Data(json.utf8)).songs
+		#expect(songs.map(\.trackName) == ["One", "Two"])
+		#expect(songs.map(\.trackNumber) == [1, 2])
+	}
+}
+
+struct AlbumTagsTests {
+	@Test func usesNumberOfThePartAndKeepsTheYear() {
+		let album = AppleAlbum(name: "Debut", artist: "A", release_date: "", track_number: "", disc_count: 1, part_tracks: ["champions": "2/11"])
+		#expect(albumTags(album, title: "Champions") == ["album": "Debut", "album_artist": "A", "track": "2/11", "disc": ""])
+	}
+}
+
 struct AlbumPlaceTests {
 	private func labels(_ titles: [String], _ tracks: [AppleSong], album: String = "Debut") -> [String?]? {
 		albumPlaces(of: titles, in: tracks, album: album)?.map { $0?.label }
@@ -180,6 +209,7 @@ struct AlbumPlaceTests {
 		let tracks = [appleTrack("One", 1), appleTrack("Two", 2), appleTrack("Three", 3)]
 		#expect(labels(["One", "Zwei", "Three"], tracks) == ["1", "2", "3"])
 		#expect(labels(["One", "Zwei", "Three", "Bonus"], tracks) == ["1", nil, "3", nil])
+		#expect(labels(["Two", "Zwei", "Three"], tracks) == ["2", nil, "3"])
 	}
 
 	@Test func refusesAnotherAlbum() {
@@ -195,6 +225,8 @@ private final class FakeApple {
 	var tracks = [appleTrack("Three", 1, disc: 2, discs: 2), appleTrack("One", 1, discs: 2), appleTrack("Two", 2, discs: 2)]
 	var fails = false
 	var requested: [Int] = []
+	var covers = 0
+	var onSearch: () -> Void = {}
 
 	func find(_ id: Int) throws -> [AppleSong] {
 		requested.append(id)
@@ -213,6 +245,8 @@ private final class FakeYtDlp {
 	var refusals: [String: Int] = [:]
 	var broken: Set<String> = []
 	var opens_pages = true
+	var list_exit_code: Int32 = 0
+	var chapters = "NA"
 	var downloads: [String] = []
 	var looked_up: [String] = []
 	var stages: [LookupStage?] = []
@@ -226,9 +260,9 @@ private final class FakeYtDlp {
 			for title in titles {
 				onLine(#"[song] {"url": "https://a.example/\#(title)", "title": "\#(title)", "uploader": "EDITORS", "playlist_title": "Album - Debut", "playlist_id": "\#(list_id)"}"#)
 			}
-			return 0
+			return list_exit_code
 		}
-		let fields = ["[track] \(title)", "[artists] [\"Editors\", \"Guest\"]", "[video_title] \(title)", "[uploader] EDITORS", "[album] \(site_album)", "[genre] Rock", "[year] 2007", "[chapters] NA"]
+		let fields = ["[track] \(title)", "[artists] [\"Editors\", \"Guest\"]", "[video_title] \(title)", "[uploader] EDITORS", "[album] \(site_album)", "[genre] Rock", "[year] 2007", "[chapters] \(chapters)"]
 		if arguments.contains("--skip-download") {
 			looked_up.append(title)
 			if opens_pages {
@@ -248,7 +282,7 @@ private final class FakeYtDlp {
 		}
 		let folder = arguments[arguments.firstIndex(of: "-P")! + 1]
 		try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-		try await runFfmpeg(["-f", "lavfi", "-i", "sine=d=1", "\(folder)/audio.mp3"])
+		try await runFfmpeg(["-f", "lavfi", "-i", "sine=d=3", "\(folder)/audio.mp3"])
 		fields.forEach(onLine)
 		onLine("[progress]  50.0%")
 		onLine("[file] \(folder)/audio.mp3")
@@ -268,15 +302,21 @@ struct ListDownloadTests {
 		folder = try makeFolder()
 		let picture = folder.appendingPathComponent("green.jpg")
 		try await runFfmpeg(["-f", "lavfi", "-i", "color=green:s=80x80", "-frames:v", "1", "-update", "1", picture.path])
-		let album = AppleAlbum(name: "Debut", artist: "Editors", release_date: "2007", track_number: "7/9", disc_count: 1, disc_number: "1/1")
+		let album = AppleAlbum(name: "Debut", artist: "Editors", release_date: "2007", track_number: "7/9", disc_count: 1, disc_number: "1/1", cover_url: folder)
 		model = Model(
 			genres: GenreList(defaults: nil),
 			lock: lock,
 			retry_waits: [.zero, .zero],
 			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
-			find_match: { _, artist in AppleMatch(artist: artist, genre: "Alternative", albums: [album]) },
+			find_match: { [apple] _, artist in
+				apple.onSearch()
+				return AppleMatch(artist: artist, genre: "Alternative", albums: [album])
+			},
 			find_tracks: { [apple] in try apple.find($0) },
-			fetch_cover: { _ in try Data(contentsOf: picture) }
+			fetch_cover: { [apple] _ in
+				apple.covers += 1
+				return try Data(contentsOf: picture)
+			}
 		)
 		fake.model = model
 	}
@@ -296,12 +336,46 @@ struct ListDownloadTests {
 
 	@Test func looksUpAlbumInStagesAndOpensOneSong() async {
 		fake.list_id = album_id
+		var search_stage: LookupStage?
+		var early_details: [String] = []
+		apple.onSearch = { [model] in
+			search_stage = model.lookup_stage
+			early_details = [model.track.title, model.track.album, model.track.year]
+		}
 		await lookUp(album_url)
 		#expect(fake.stages == [.list, .song])
+		#expect(search_stage == .details)
+		#expect(early_details == ["One (feat. Guest)", "Debut", "2007"])
 		#expect(fake.looked_up == ["One"])
 		#expect(model.lookup_stage == nil)
 		#expect(model.list?.songs.map(\.artist) == ["Editors", "Editors", "Editors"])
 		#expect([model.track.album, model.track.album_artist, model.track.year, model.track.genre] == ["Debut", "Editors", "2007", "Alternative"])
+		#expect(model.can_download)
+	}
+
+	@Test func opensTheFirstAvailableSongOfAnAlbum() async {
+		fake.list_id = album_id
+		fake.titles = ["[Private video]", "Two"]
+		await lookUp(album_url)
+		#expect(fake.looked_up == ["Two"])
+	}
+
+	@Test(arguments: [(Int32(0), "1/3"), (1, "1")])
+	func saysWhenTheListIsIncomplete(exit_code: Int32, track_number: String) async throws {
+		fake.list_id = album_id
+		fake.list_exit_code = exit_code
+		await lookUp(album_url)
+		#expect(model.status.contains("missing") == (exit_code != 0))
+		let guess = TrackGuess(artist: "A", title: "One")
+		#expect(model.list?.albumTrack(at: 0, guess: guess, details: Track()).track_number == track_number)
+	}
+
+	@Test func albumWithoutAppleAlbumCanStillDownload() async {
+		fake.list_id = album_id
+		await lookUp(album_url)
+		await model.useListAlbum(nil)
+		#expect([model.track.album, model.track.album_artist] == ["Debut", "Editors"])
+		#expect(model.track.apple_album == nil)
 		#expect(model.can_download)
 	}
 
@@ -329,10 +403,30 @@ struct ListDownloadTests {
 		model.list?.songs[2].title = "Mine"
 		await download()
 		#expect(try files("Editors/Debut") == ["Editors - Mine.mp3", "Editors - Two (feat. Guest).mp3"])
-		let tags = try await readAudioInfo(folder.appendingPathComponent("Editors/Debut/Editors - Two (feat. Guest).mp3")).tags
+		let info = try await readAudioInfo(folder.appendingPathComponent("Editors/Debut/Editors - Two (feat. Guest).mp3"))
+		let tags = info.tags
+		#expect(info.cover_size == CGSize(width: 80, height: 80))
+		#expect(apple.covers == 1)
 		#expect(["album", "album_artist", "date", "genre", "track", "disc"].map { tags[$0] } == ["Debut", "Editors", "2007", "Alternative", "2/3", "1/1"])
 		#expect(model.status == "Saved 2 of 2 songs")
 		#expect(!model.can_download)
+		await model.setListKind(.playlist)
+		#expect(model.list?.songs.allSatisfy { $0.saved?.album_choices.isEmpty != false } == true)
+	}
+
+	@Test func savesChaptersAsTracks() async throws {
+		fake.chapters = #"[{"start_time": 0, "end_time": 1, "title": "1. Intro"}, {"start_time": 1, "end_time": 3, "title": "2. Song"}]"#
+		await lookUp("https://a.example/One")
+		#expect(model.track.chapter_count == 2)
+		#expect(!model.track.split_parts)
+		model.track.setSplit(true)
+		await download()
+		#expect(try files() == ["Editors - Intro.mp3", "Editors - Song.mp3"])
+		let info = try await readAudioInfo(folder.appendingPathComponent("Editors - Song.mp3"))
+		#expect(["title", "album", "track"].map { info.tags[$0] } == ["Song", "Debut", "2/2"])
+		#expect(info.cover_size == CGSize(width: 80, height: 80))
+		#expect(abs(info.duration - 2) < 0.2)
+		#expect(model.status == "Saved 2 of 2 tracks")
 	}
 
 	private func edition(_ name: String, id: Int?) -> AppleAlbum {
@@ -395,6 +489,7 @@ struct ListDownloadTests {
 		#expect(try files() == ["Editors - One (feat. Guest).mp3", "Editors - Three (feat. Guest).mp3", "Mine - Two.mp3"])
 		let tags = try await readAudioInfo(folder.appendingPathComponent("Editors - One (feat. Guest).mp3")).tags
 		#expect(["album", "track"].map { tags[$0] } == ["Debut", "7/9"])
+		#expect(try await readAudioInfo(folder.appendingPathComponent("Mine - Two.mp3")).cover_size == CGSize(width: 80, height: 80))
 		#expect(model.list?.songs.map(\.album) == ["Debut", "Debut", "Debut"])
 	}
 
@@ -533,7 +628,7 @@ struct ListDownloadTests {
 	@Test func waitsForTheSearchLimit() async {
 		let model = Model(
 			genres: GenreList(defaults: nil),
-			limit: SearchLimit(count: 1, window: .milliseconds(400)),
+			limit: AppleLimit(SearchLimit(count: 1, window: .milliseconds(400))),
 			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
 			find_match: { _, _ in nil }
 		)
@@ -542,6 +637,31 @@ struct ListDownloadTests {
 		let start = ContinuousClock.now
 		await model.lookUp()
 		#expect(ContinuousClock.now - start > .milliseconds(200))
+	}
+
+	@Test func stopEndsTheWaitForAppleAndKeepsTheSong() async throws {
+		fake.titles = ["One", "Two"]
+		var searches = 0
+		let model = Model(
+			genres: GenreList(defaults: nil),
+			limit: AppleLimit(SearchLimit(count: 1, window: .seconds(60))),
+			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
+			find_match: { _, _ in
+				searches += 1
+				return nil
+			}
+		)
+		model.url = playlist_url
+		await model.lookUp()
+		let work = Task { await model.download(to: folder, format: .mp3, remove_non_music: false) }
+		while !model.status.contains("next search") && !model.status.hasPrefix("Saved") {
+			await Task.yield()
+		}
+		model.stop()
+		await work.value
+		#expect(model.list?.songs.map(\.state) == [.saved, .saved])
+		#expect(searches == 1)
+		#expect(model.status == "Saved 2 of 2 songs, stopped")
 	}
 
 	@Test func stopEndsRetries() async {
@@ -564,11 +684,14 @@ struct ListDownloadTests {
 	@Test func playlistChangedToAlbumGetsDetails() async {
 		await lookUp(playlist_url)
 		await model.setListKind(.album)
+		#expect(model.list?.kind == .album)
 		#expect(model.track.album == "Debut")
 		#expect(fake.looked_up == ["One"])
 		await model.setListKind(.playlist)
+		#expect(model.list?.kind == .playlist)
 		await model.setListKind(.album)
 		#expect(fake.looked_up == ["One"])
+		#expect(model.list?.songs.map(\.artist) == ["Editors", "Editors", "Editors"])
 	}
 
 	@Test func failedLookUpKeepsTheOldSong() async {

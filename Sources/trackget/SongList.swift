@@ -75,6 +75,7 @@ struct SongList {
 	private(set) var kind: ListKind
 	var title = ""
 	var songs: [ListSong] = []
+	var is_incomplete = false
 	private(set) var has_places = false
 
 	init(kind: ListKind) {
@@ -135,7 +136,7 @@ struct SongList {
 			track.track_number = songs[index].place?.track ?? ""
 			track.disc_number = songs[index].place?.disc ?? ""
 		} else {
-			track.track_number = "\(index + 1)/\(songs.count)"
+			track.track_number = is_incomplete ? "\(index + 1)" : "\(index + 1)/\(songs.count)"
 			// The list counts through all discs
 			track.disc_number = details.apple_album?.disc_count == 1 ? details.disc_number : ""
 		}
@@ -157,6 +158,12 @@ func albumTags(_ album: AppleAlbum?, title: String) -> [String: String] {
 		tags["date"] = year
 	}
 	return tags
+}
+
+func listKind(of address: String) -> ListKind {
+	let url = URLComponents(string: trimmed(address))
+	let id = url?.queryItems?.first { $0.name == "list" }?.value ?? ""
+	return isAlbumID(id) || url?.path.hasPrefix("/browse/") == true ? .album : .playlist
 }
 
 func isAlbumID(_ id: String) -> Bool {

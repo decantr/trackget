@@ -101,9 +101,21 @@ struct SearchLimitTests {
 }
 
 @MainActor
+struct AppleLimitTests {
+	@Test func sharedLimitCountsEveryTab() async {
+		let limit = AppleLimit(SearchLimit(count: 1, window: .seconds(60)))
+		#expect(await limit.waitForTurn { _ in })
+		var reasons: [String] = []
+		let has_turn = await limit.waitForTurn(shouldStop: { !reasons.isEmpty }) { reasons.append($0) }
+		#expect(!has_turn)
+		#expect(reasons == ["Apple allows the next search in 60 s…"])
+	}
+}
+
+@MainActor
 struct LibrarySearchTests {
 	private func library(
-		limit: SearchLimit = SearchLimit(count: 18, window: .seconds(60)),
+		limit: AppleLimit = AppleLimit(),
 		_ find_match: @escaping (String, String) async throws -> AppleMatch?
 	) -> Library {
 		let library = Library(genres: GenreList(defaults: nil), limit: limit, find_match: find_match)
@@ -182,7 +194,7 @@ struct LibrarySearchTests {
 	}
 
 	@Test func stopsWhileItWaitsForTheLimit() async {
-		let library = library(limit: SearchLimit(count: 1, window: .seconds(60))) { _, _ in rock }
+		let library = library(limit: AppleLimit(SearchLimit(count: 1, window: .seconds(60)))) { _, _ in rock }
 		let search = Task { await findAllDetails(library) }
 		while !library.status.contains("next search") && !library.status.hasPrefix("Found") {
 			await Task.yield()

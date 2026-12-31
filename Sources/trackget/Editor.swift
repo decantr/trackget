@@ -502,8 +502,8 @@ final class Editor {
 		guard let new_cover, !new_cover.isFileURL else {
 			return new_cover
 		}
-		let cover = try await coverFile(fetch_cover(new_cover))
-		temp_files.append(cover)
+		let cover = try await downloadCover(new_cover, fetch: fetch_cover)
+		cover.map { temp_files.append($0) }
 		return cover
 	}
 
