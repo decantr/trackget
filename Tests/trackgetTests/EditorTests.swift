@@ -256,6 +256,41 @@ struct EditorSaveTests {
 		editor.close()
 	}
 
+	@Test(arguments: [true, false])
+	func findDetailsWaitsForTheSharedLimit(stops: Bool) async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let song = try await makeSong("song.mp3", tags: ["title=Sara", "artist=A"], in: folder)
+		let limit = AppleLimit(SearchLimit(count: 1, window: .seconds(1)))
+		var searched: [String] = []
+		let editor = Editor(genres: GenreList(defaults: nil), limit: limit, find_match: { title, artist in
+			searched.append(title)
+			return AppleMatch(artist: artist, genre: "Rock")
+		})
+		await editor.open(song)
+		#expect(await limit.waitForTurn { _ in })
+		let search = Task { await editor.findDetails() }
+		while !editor.is_waiting, searched.isEmpty {
+			await Task.yield()
+		}
+		#expect(editor.status.contains("next search"))
+		if stops {
+			editor.stopWaiting()
+		} else {
+			try await setTags(["title": "Tusk"], of: song)
+			await editor.followFile(song, to: song)
+		}
+		await search.value
+		#expect(searched == (stops ? [] : ["Tusk"]))
+		#expect(editor.genre == (stops ? "" : "Rock"))
+		#expect(editor.status == (stops ? "Stopped" : "Found details, save to keep them"))
+		#expect(!editor.busy && !editor.is_waiting)
+
+		await editor.findDetails()
+		#expect(editor.genre == "Rock")
+		editor.close()
+	}
+
 	@Test func findDetailsKeepsTheChosenCover() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }

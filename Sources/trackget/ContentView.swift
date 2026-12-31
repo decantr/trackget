@@ -18,7 +18,7 @@ struct ContentView: View {
 		let lock = WriteLock()
 		let limit = AppleLimit()
 		let model = Model(genres: genres, lock: lock, limit: limit)
-		let editor = Editor(genres: genres, lock: lock)
+		let editor = Editor(genres: genres, lock: lock, limit: limit)
 		let library = Library(genres: genres, lock: lock, limit: limit)
 		model.file_changed = { [weak editor, weak library] old_file, new_file in
 			await editor?.followFile(old_file, to: new_file)

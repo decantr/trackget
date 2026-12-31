@@ -53,11 +53,14 @@ final class Editor {
 	@ObservationIgnored private var last_manual_view = Date.distantPast
 	var playing = false
 	var busy = false
+	private(set) var is_waiting = false
+	private var stop_requested = false
 	var status = ""
 	var saved_file: URL?
 	let genres: GenreList
 
 	private let lock: WriteLock
+	private let limit: AppleLimit
 	@ObservationIgnored var file_changed: (URL, URL) async -> Void = { _, _ in }
 	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
 	@ObservationIgnored private let fetch_cover: (URL) async throws -> Data
@@ -66,12 +69,14 @@ final class Editor {
 	init(
 		genres: GenreList = GenreList(),
 		lock: WriteLock = WriteLock(),
+		limit: AppleLimit = AppleLimit(),
 		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
 		fetch_cover: @escaping (URL) async throws -> Data = fetchData,
 		trash: @escaping (URL) throws -> Void = moveToTrash
 	) {
 		self.genres = genres
 		self.lock = lock
+		self.limit = limit
 		self.find_match = find_match
 		self.fetch_cover = fetch_cover
 		self.trash = trash
@@ -452,11 +457,19 @@ final class Editor {
 	}
 
 	func findDetails(replaces_thumbnail: Bool = true) async {
-		guard let song, !busy else {
+		guard file != nil, !busy else {
 			return
 		}
 		busy = true
 		defer { busy = false }
+		guard await waitForApple() else {
+			status = "Stopped"
+			return
+		}
+		// Another tab can change the file during the wait
+		guard let song else {
+			return
+		}
 		status = "Finding details…"
 		do {
 			let match = try await find_match(song.whole_song ?? song.title, song.artist)
@@ -473,6 +486,19 @@ final class Editor {
 		} catch {
 			status = error.localizedDescription
 		}
+	}
+
+	private func waitForApple() async -> Bool {
+		stop_requested = false
+		defer { is_waiting = false }
+		return await limit.waitForTurn(shouldStop: { stop_requested }) { reason in
+			is_waiting = true
+			status = reason
+		}
+	}
+
+	func stopWaiting() {
+		stop_requested = true
 	}
 
 	func useAlbum(_ album: AppleAlbum?) {

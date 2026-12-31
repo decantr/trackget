@@ -234,6 +234,9 @@ struct EditorView: View {
 				.lineLimit(1)
 				.truncationMode(.middle)
 			Spacer()
+			if editor.is_waiting {
+				Button("Stop", action: editor.stopWaiting)
+			}
 			if let saved_file = editor.saved_file {
 				Button("Show in Finder") {
 					NSWorkspace.shared.activateFileViewerSelecting([saved_file])
