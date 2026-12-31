@@ -33,6 +33,11 @@ struct DownloadRefused: LocalizedError {
 	var errorDescription: String? { "Download refused (403). Try again in a few seconds" }
 }
 
+struct AgeRestricted: LocalizedError {
+	static let label = "Age-restricted"
+	var errorDescription: String? { "Age-restricted: YouTube plays this only when signed in, so a retry does not help" }
+}
+
 @MainActor
 @Observable
 final class Model {
@@ -413,13 +418,18 @@ final class Model {
 		status = "Reading the song page…"
 		var fields: [String: String] = [:]
 		let arguments = ["--skip-download", "--no-playlist", "--no-warnings"] + metadataArguments() + [address]
+		var reason: String?
 		let exit_code = try await run_ytdlp(arguments) { line in
 			if !readField(line, into: &fields) {
+				reason = ytdlpError(line) ?? reason
 				appendLog(line)
 			}
 		}
 
 		guard exit_code == 0, fields["video_title"]?.isEmpty == false else {
+			if isAgeRestricted(reason) {
+				throw AgeRestricted()
+			}
 			throw ShellError(message: "Look up failed, see log")
 		}
 
@@ -564,6 +574,11 @@ final class Model {
 				try await saveSong(song, album_cover: &album_cover, to: folder, format: format, remove_non_music: remove_non_music)
 				setState(.saved, of: song.id)
 				saved += 1
+			} catch is AgeRestricted {
+				appendLog("!! \(song.title): \(AgeRestricted().localizedDescription)")
+				setState(.failed(AgeRestricted.label), of: song.id)
+				// Retry Failed must not try this song again
+				leaveOut(song.id)
 			} catch {
 				appendLog("!! \(song.title): \(error.localizedDescription)")
 				setState(.failed(error is DownloadRefused ? "Refused (403)" : error.localizedDescription), of: song.id)
@@ -630,6 +645,13 @@ final class Model {
 			self.status = choice.map { "The album of \"\(song.title)\" is now \"\($0.name)\"" } ?? "Removed the album of \"\(song.title)\""
 			await self.file_changed(file, file)
 		}
+	}
+
+	private func leaveOut(_ id: ListSong.ID) {
+		guard let index = list?.songs.firstIndex(where: { $0.id == id }) else {
+			return
+		}
+		list?.songs[index].include = false
 	}
 
 	private func setState(_ state: SongState, of id: ListSong.ID) {
@@ -760,6 +782,9 @@ final class Model {
 		}
 
 		guard exit_code == 0, let file_path else {
+			if isAgeRestricted(reason) {
+				throw AgeRestricted()
+			}
 			if refused {
 				throw DownloadRefused()
 			}
@@ -796,6 +821,10 @@ func ytdlpError(_ line: String) -> String? {
 		return nil
 	}
 	return String(line.dropFirst(7)).replacing(/^\[[^\]]+\]\s+([\w\-]{11}:\s+)?/, with: "")
+}
+
+func isAgeRestricted(_ reason: String?) -> Bool {
+	reason?.contains("confirm your age") == true
 }
 
 private struct FetchedAudio {

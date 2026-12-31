@@ -220,7 +220,7 @@ private struct SongStateLabel: View {
 			}
 			.buttonStyle(.plain)
 			.foregroundStyle(.red)
-			.help("\(reason). Click to open the log")
+			.help("\(reason == AgeRestricted.label ? AgeRestricted().localizedDescription : reason). Click to open the log")
 		}
 	}
 }

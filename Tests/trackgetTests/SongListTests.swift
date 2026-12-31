@@ -144,6 +144,8 @@ private func appleTrack(_ title: String, _ number: Int, disc: Int = 1, discs: In
 	AppleSong(artistName: "A", trackName: title, primaryGenreName: nil, trackNumber: number, trackCount: 9, discNumber: disc, discCount: discs)
 }
 
+private let age_error = "ERROR: [youtube] V6XJnuFG3UE: Sign in to confirm your age. This video may be inappropriate for some users."
+
 struct AlbumReplyTests {
 	@Test func skipsTheAlbumItself() throws {
 		let json = """
@@ -283,6 +285,9 @@ private final class FakeYtDlp {
 			looked_up.append(title)
 			if opens_pages {
 				fields.forEach(onLine)
+			}
+			if !opens_pages {
+				onLine(error_line)
 			}
 			return opens_pages ? 0 : 1
 		}
@@ -798,6 +803,32 @@ struct ListDownloadTests {
 		await lookUp(playlist_url)
 		await download()
 		#expect(model.list?.songs.map(\.state) == [.saved, .failed("Video unavailable"), .saved])
+	}
+
+	@Test func ageRestrictedSongIsNotTriedAgain() async {
+		fake.broken = ["Two", "Three"]
+		fake.onDownload = { [fake] in
+			fake.error_line = fake.downloads.last == "Two" ? age_error : "ERROR: Other"
+		}
+		await lookUp(playlist_url)
+		await download()
+		#expect(model.list?.songs.map(\.state) == [.saved, .failed("Age-restricted"), .failed("Other")])
+		#expect(model.list?.songs.map(\.include) == [true, false, true])
+		#expect(model.status == "Saved 1 of 3 songs")
+		await download()
+		#expect(fake.downloads == ["One", "Two", "Three", "Three"])
+
+		model.list?.songs[1].include = true
+		fake.broken = []
+		await download()
+		#expect(model.list?.songs.map(\.state) == [.saved, .saved, .saved])
+	}
+
+	@Test func singleSongSaysItIsAgeRestricted() async {
+		fake.opens_pages = false
+		fake.error_line = age_error
+		await lookUp("https://a.example/One")
+		#expect(model.status.hasPrefix("Age-restricted"))
 	}
 
 	@Test(arguments: [
