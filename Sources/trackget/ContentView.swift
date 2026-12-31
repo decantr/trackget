@@ -17,9 +17,10 @@ struct ContentView: View {
 		let genres = GenreList()
 		let lock = WriteLock()
 		let limit = AppleLimit()
-		let model = Model(genres: genres, lock: lock, limit: limit)
-		let editor = Editor(genres: genres, lock: lock, limit: limit)
-		let library = Library(genres: genres, lock: lock, limit: limit)
+		let cache = AppleCache(folder: AppleCache.app_folder, limit: limit)
+		let model = Model(genres: genres, lock: lock, limit: limit, cache: cache)
+		let editor = Editor(genres: genres, lock: lock, limit: limit, cache: cache)
+		let library = Library(genres: genres, lock: lock, limit: limit, cache: cache)
 		model.file_changed = { [weak editor, weak library] old_file, new_file in
 			await editor?.followFile(old_file, to: new_file)
 			await library?.fileChanged(old_file, to: new_file)

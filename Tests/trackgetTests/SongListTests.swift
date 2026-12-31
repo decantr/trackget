@@ -312,6 +312,7 @@ struct ListDownloadTests {
 		model = Model(
 			genres: GenreList(defaults: nil),
 			lock: lock,
+			cache: AppleCache(folder: folder.appendingPathComponent("cache")),
 			retry_waits: [.zero, .zero],
 			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
 			find_match: { [apple] _, artist in

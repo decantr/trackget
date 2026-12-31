@@ -45,6 +45,8 @@ struct LibrarySong: Identifiable {
 	var missing_text: String { missing.joined(separator: ", ") }
 
 	// Without an album, a split names it after the whole song, such as "Foreplay / Long Time", and numbers the parts 1/2 and 2/2
+	var search_title: String { whole_song ?? title }
+
 	var whole_song: String? {
 		guard let album = tags["album"], isMedley([(true, title)], of: album) else {
 			return nil
@@ -95,7 +97,7 @@ func findAlbum(for song: LibrarySong, in albums: [AppleAlbum]) async -> AppleAlb
 		return nil
 	}
 	// The song can still get its genre when the model fails
-	return try? await originalAlbum(from: albums, videoTitle: song.file_name, title: song.whole_song ?? song.title, artist: song.artist)
+	return try? await originalAlbum(from: albums, videoTitle: song.file_name, title: song.search_title, artist: song.artist)
 }
 
 func changedTags(from old: [String: String], to new: [String: String]) -> [String: String] {
@@ -132,12 +134,14 @@ final class Library {
 	@ObservationIgnored private let fetch_cover: (URL) async throws -> Data
 	@ObservationIgnored private let trash: (URL) throws -> Void
 	private let limit: AppleLimit
+	private let cache: AppleCache
 	@ObservationIgnored private var stop_requested = false
 
 	init(
 		genres: GenreList,
 		lock: WriteLock = WriteLock(),
 		limit: AppleLimit = AppleLimit(),
+		cache: AppleCache = AppleCache(),
 		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
 		fetch_cover: @escaping (URL) async throws -> Data = fetchData,
 		trash: @escaping (URL) throws -> Void = moveToTrash
@@ -145,6 +149,7 @@ final class Library {
 		self.genres = genres
 		self.lock = lock
 		self.limit = limit
+		self.cache = cache
 		self.find_match = find_match
 		self.fetch_cover = fetch_cover
 		self.trash = trash
@@ -183,7 +188,12 @@ final class Library {
 		var failure: String?
 		for (checked, id) in waiting.map(\.id).enumerated() {
 			progress = Double(checked) / Double(waiting.count)
-			let has_turn = await limit.waitForTurn(shouldStop: { stop_requested }) { reason in
+			let is_cached = songs.first { $0.id == id }.map { cache.hasMatch(title: $0.search_title, artist: $0.artist) } ?? false
+			if is_cached {
+				// Without a pause, a long run of cached songs blocks the window and Stop
+				try? await Task.sleep(for: .milliseconds(1))
+			}
+			let has_turn = is_cached ? !stop_requested : await limit.waitForTurn(shouldStop: { stop_requested }) { reason in
 				status = "Checked \(checked) of \(waiting.count). \(reason)"
 			}
 			guard has_turn else {
@@ -195,7 +205,7 @@ final class Library {
 			}
 			status = "Finding details \(checked + 1) of \(waiting.count)…"
 			do {
-				let match = try await find_match(song.whole_song ?? song.title, song.artist)
+				let match = try await cache.match(title: song.search_title, artist: song.artist, search: find_match)
 				let album = await findAlbum(for: song, in: match?.albums ?? [])
 				guard let index = songs.firstIndex(where: { $0.id == id }), songs[index].hasSameSearch(as: song) else {
 					continue

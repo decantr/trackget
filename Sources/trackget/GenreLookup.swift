@@ -1,6 +1,6 @@
 import Foundation
 
-struct AppleSong: Decodable {
+struct AppleSong: Codable {
 	let artistName: String
 	let trackName: String
 	let primaryGenreName: String?
@@ -16,7 +16,7 @@ struct AppleSong: Decodable {
 	var trackTimeMillis: Int?
 }
 
-struct AppleMatch: Equatable {
+struct AppleMatch: Codable, Equatable {
 	let artist: String
 	let genre: String?
 	var albums: [AppleAlbum] = []

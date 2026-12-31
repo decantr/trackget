@@ -61,6 +61,7 @@ final class Editor {
 
 	private let lock: WriteLock
 	private let limit: AppleLimit
+	private let cache: AppleCache
 	@ObservationIgnored var file_changed: (URL, URL) async -> Void = { _, _ in }
 	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
 	@ObservationIgnored private let fetch_cover: (URL) async throws -> Data
@@ -70,6 +71,7 @@ final class Editor {
 		genres: GenreList = GenreList(),
 		lock: WriteLock = WriteLock(),
 		limit: AppleLimit = AppleLimit(),
+		cache: AppleCache = AppleCache(),
 		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
 		fetch_cover: @escaping (URL) async throws -> Data = fetchData,
 		trash: @escaping (URL) throws -> Void = moveToTrash
@@ -77,6 +79,7 @@ final class Editor {
 		self.genres = genres
 		self.lock = lock
 		self.limit = limit
+		self.cache = cache
 		self.find_match = find_match
 		self.fetch_cover = fetch_cover
 		self.trash = trash
@@ -457,12 +460,13 @@ final class Editor {
 	}
 
 	func findDetails(replaces_thumbnail: Bool = true) async {
-		guard file != nil, !busy else {
+		guard let old_song = song, !busy else {
 			return
 		}
 		busy = true
 		defer { busy = false }
-		guard await waitForApple() else {
+		let is_cached = cache.hasMatch(title: old_song.search_title, artist: old_song.artist)
+		guard is_cached ? true : await waitForApple() else {
 			status = "Stopped"
 			return
 		}
@@ -472,7 +476,7 @@ final class Editor {
 		}
 		status = "Finding details…"
 		do {
-			let match = try await find_match(song.whole_song ?? song.title, song.artist)
+			let match = try await cache.match(title: song.search_title, artist: song.artist, search: find_match)
 			let albums = match?.albums ?? []
 			let album = await findAlbum(for: song, in: albums)
 			let found = newTags(for: song, genre: genres.matched(match?.genre ?? ""), album: album)

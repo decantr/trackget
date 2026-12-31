@@ -12,6 +12,10 @@ struct SearchLimit {
 		return max(.zero, window - (now - times[times.count - count]))
 	}
 
+	func free(at now: ContinuousClock.Instant) -> Int {
+		count - times.count { now - $0 < window }
+	}
+
 	mutating func record(at now: ContinuousClock.Instant) {
 		times = (times + [now]).suffix(count)
 	}
@@ -24,6 +28,15 @@ final class AppleLimit {
 
 	init(_ limit: SearchLimit = SearchLimit(count: 18, window: .seconds(60))) {
 		self.limit = limit
+	}
+
+	// Background work leaves half of the turns for the user
+	func takeSpareTurn() -> Bool {
+		guard limit.free(at: .now) > limit.count / 2 else {
+			return false
+		}
+		limit.record(at: .now)
+		return true
 	}
 
 	// Returns false when the user stops the wait

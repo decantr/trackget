@@ -68,17 +68,18 @@ final class Model {
 	@ObservationIgnored private var stop_requested = false
 	@ObservationIgnored private var failed_covers = 0
 	private let limit: AppleLimit
+	private let cache: AppleCache
 	@ObservationIgnored private let retry_waits: [Duration]
 	@ObservationIgnored private let run_ytdlp: RunYtDlp
 	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
 	@ObservationIgnored private let find_tracks: (Int) async throws -> [AppleSong]
 	@ObservationIgnored private let fetch_cover: (URL) async throws -> Data
-	@ObservationIgnored private var known_tracks: [Int: [AppleSong]] = [:]
 
 	init(
 		genres: GenreList,
 		lock: WriteLock = WriteLock(),
 		limit: AppleLimit = AppleLimit(),
+		cache: AppleCache = AppleCache(),
 		retry_waits: [Duration] = [.seconds(2), .seconds(5), .seconds(10)],
 		run_ytdlp: @escaping RunYtDlp = { try await runProcess(Tools.path("yt-dlp"), $0, onLine: $1) },
 		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
@@ -88,6 +89,7 @@ final class Model {
 		self.genres = genres
 		self.lock = lock
 		self.limit = limit
+		self.cache = cache
 		self.retry_waits = retry_waits
 		self.run_ytdlp = run_ytdlp
 		self.find_match = find_match
@@ -380,11 +382,11 @@ final class Model {
 			return
 		}
 		do {
-			if known_tracks[id] == nil {
+			if !cache.hasTracks(of: id) {
 				try await waitForApple()
-				known_tracks[id] = try await find_tracks(id)
 			}
-			let places = albumPlaces(of: titles, in: known_tracks[id] ?? [], album: album.name)
+			let tracks = try await cache.tracks(of: id, find: find_tracks)
+			let places = albumPlaces(of: titles, in: tracks, album: album.name)
 			if places == nil {
 				appendLog("!! The songs do not fit Apple's \"\(album.name)\", so track numbers follow the list")
 			}
@@ -458,8 +460,10 @@ final class Model {
 	}
 
 	private func searchApple(title: String, artist: String) async throws -> AppleMatch? {
-		try await waitForApple()
-		return try await find_match(title, artist)
+		if !cache.hasMatch(title: title, artist: artist) {
+			try await waitForApple()
+		}
+		return try await cache.match(title: title, artist: artist, search: find_match)
 	}
 
 	private func waitForApple() async throws {

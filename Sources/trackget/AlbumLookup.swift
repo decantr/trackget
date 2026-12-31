@@ -1,7 +1,7 @@
 import Foundation
 import FoundationModels
 
-struct AppleAlbum: Equatable, Identifiable {
+struct AppleAlbum: Codable, Equatable, Identifiable {
 	let name: String
 	let artist: String
 	let release_date: String
@@ -228,6 +228,12 @@ func isOriginalVersion(videoTitle video_title: String, title: String, artist: St
 
 private func hasVersionNote(_ title: String) -> Bool {
 	recordingWords(title) != recordingWords(withoutVersionNotes(title))
+}
+
+// Titles with the same key get the same search result, such as with and without the guests
+func searchKey(title: String, artist: String) -> String {
+	let words = recordingWords(title).sorted().joined(separator: " ")
+	return [trimmed(artist), trimmed(withoutCredits(title)), words].joined(separator: "\n").lowercased()
 }
 
 private func recordingWords(_ text: String) -> Set<String> {
