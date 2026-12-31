@@ -24,19 +24,34 @@ enum AudioFormat: String, CaseIterable, Identifiable {
 	}
 }
 
+enum LookupStage {
+	case list, song, details
+}
+
+// YouTube refuses some downloads at random, and the same one often works moments later
+struct DownloadRefused: LocalizedError {
+	var errorDescription: String? { "Download refused (403). Try again in a few seconds" }
+}
+
 @MainActor
 @Observable
 final class Model {
+	typealias RunYtDlp = @MainActor ([String], (String) -> Void) async throws -> Int32
+
 	var url = "" {
 		didSet {
-			if saved_file != nil && url != oldValue {
+			if url != oldValue && (saved_file != nil || list != nil) {
 				clearTrack()
 			}
 		}
 	}
+	// For an album, this holds the details that all its songs share
 	var track = Track()
+	var list: SongList?
+	var lookup_stage: LookupStage?
 
 	var busy = false
+	var can_stop = false
 	var progress: Double?
 	var status = ""
 	var log = ""
@@ -48,9 +63,24 @@ final class Model {
 	var app_update: AppRelease?
 	var update_declined = false
 	let genres: GenreList
+	@ObservationIgnored private var stop_requested = false
+	@ObservationIgnored private var limit: SearchLimit
+	@ObservationIgnored private let retry_waits: [Duration]
+	@ObservationIgnored private let run_ytdlp: RunYtDlp
+	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
 
-	init(genres: GenreList) {
+	init(
+		genres: GenreList,
+		limit: SearchLimit = SearchLimit(count: 18, window: .seconds(60)),
+		retry_waits: [Duration] = [.seconds(2), .seconds(5), .seconds(10)],
+		run_ytdlp: @escaping RunYtDlp = { try await runProcess(Tools.path("yt-dlp"), $0, onLine: $1) },
+		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) }
+	) {
 		self.genres = genres
+		self.limit = limit
+		self.retry_waits = retry_waits
+		self.run_ytdlp = run_ytdlp
+		self.find_match = find_match
 	}
 
 	func followFile(_ old_file: URL, to new_file: URL) {
@@ -86,10 +116,19 @@ final class Model {
 
 	var should_offer_update: Bool { !update_declined && (update_available || app_update != nil) }
 
-	var can_download: Bool { !busy && !trimmed(url).isEmpty && track.is_complete }
+	var can_download: Bool {
+		guard !busy, !trimmed(url).isEmpty else {
+			return false
+		}
+		guard let list else {
+			return track.is_complete && !isListAddress(url)
+		}
+		return list.is_complete && (list.kind == .playlist || !trimmed(track.album).isEmpty)
+	}
 
 	private func clearTrack() {
 		track = Track()
+		list = nil
 		saved_file = nil
 		status = ""
 	}
@@ -202,54 +241,120 @@ final class Model {
 
 	func lookUp() async {
 		await work("Looking up") {
-			let track = try await self.lookUpTrack(trimmed(self.url))
-			self.track = track
-			self.status = "Found \"\(track.artist) - \(track.title)\""
-				+ (track.chapter_count > 1 ? ", \(track.chapter_count) chapters" : "")
+			let address = trimmed(self.url)
+			let old_track = self.track
+			let old_list = self.list
+			defer { self.lookup_stage = nil }
+			do {
+				if isListAddress(address) {
+					try await self.lookUpList(address)
+				} else {
+					self.list = nil
+					try await self.lookUpTrack(address)
+					self.status = "Found \"\(self.track.artist) - \(self.track.title)\""
+						+ (self.track.chapter_count > 1 ? ", \(self.track.chapter_count) chapters" : "")
+				}
+			} catch {
+				self.track = old_track
+				self.list = old_list
+				throw error
+			}
 		}
 	}
 
-	private func lookUpTrack(_ address: String) async throws -> Track {
-		var fields: [String: String] = [:]
-		let status = try await runProcess(
-			Tools.path("yt-dlp"),
-			[
-				"--skip-download", "--no-playlist", "--no-warnings",
-				"--print", "[track] %(track)s",
-				"--print", "[artist] %(artist)s",
-				"--print", "[artists] %(artists)j",
-				"--print", "[video_title] %(title)s",
-				"--print", "[uploader] %(uploader,channel)s",
-				"--print", "[album] %(album)s",
-				"--print", "[genre] %(genres.0,genre)s",
-				"--print", "[year] %(release_year,upload_date>%Y)s",
-				"--print", "[chapters] %(chapters)j",
-				address,
-			]
-		) { line in
-			if let match = line.firstMatch(of: /^\[(track|artist|artists|video_title|uploader|album|genre|year|chapters)\] (.*)$/) {
-				fields[String(match.1)] = clean(String(match.2))
+	private func lookUpList(_ address: String) async throws {
+		lookup_stage = .list
+		status = "Reading the song list…"
+		track = Track()
+		list = SongList(kind: address.contains("list=OLAK5uy_") || address.contains("/browse/") ? .album : .playlist)
+		let arguments = [
+			"--flat-playlist", "--lazy-playlist", "--no-warnings",
+			"--print", "[song] %(.{url,title,uploader,channel,duration,playlist_title,playlist_id})j",
+			address,
+		]
+		var found = SongList(kind: .playlist)
+		_ = try await run_ytdlp(arguments) { line in
+			if line.hasPrefix("[song] "), let entry = try? JSONDecoder().decode(ListEntry.self, from: Data(line.dropFirst(7).utf8)) {
+				found.add(entry)
+				// Drawing the list after each song makes a long list slow
+				if found.songs.count.isMultiple(of: 100) {
+					list = found
+				}
 			} else {
 				appendLog(line)
 			}
 		}
+		guard !found.songs.isEmpty else {
+			throw ShellError(message: "No songs found in this list, see log")
+		}
+		list = found
+		if found.kind == .album {
+			await lookUpAlbum()
+		}
+		status = "Found \"\(found.title)\", \(found.songs.count) songs"
+	}
 
-		guard status == 0, fields["video_title"]?.isEmpty == false else {
+	func setListKind(_ kind: ListKind) async {
+		list?.setKind(kind)
+		guard kind == .album, trimmed(track.album).isEmpty else {
+			return
+		}
+		await work("Finding album details") {
+			await self.lookUpAlbum()
+			self.lookup_stage = nil
+			self.status = "Found \"\(self.track.album)\""
+		}
+	}
+
+	// The songs can still download when the first one does not open
+	private func lookUpAlbum() async {
+		guard let list, let first = list.songs.first(where: \.include) else {
+			return
+		}
+		do {
+			try await lookUpTrack(first.entry.url)
+			self.list?.useSpelling(of: track.artist)
+		} catch {
+			appendLog("!! Album look up failed: \(error.localizedDescription)")
+		}
+		if trimmed(track.album).isEmpty {
+			track.useAlbum(nil, named: list.title)
+		}
+		if trimmed(track.album_artist).isEmpty {
+			track.album_artist = trimmed(track.artist).isEmpty ? first.artist : track.artist
+		}
+	}
+
+	private func lookUpTrack(_ address: String) async throws {
+		lookup_stage = .song
+		status = "Reading the song page…"
+		var fields: [String: String] = [:]
+		let arguments = ["--skip-download", "--no-playlist", "--no-warnings"] + metadataArguments() + [address]
+		let exit_code = try await run_ytdlp(arguments) { line in
+			if !readField(line, into: &fields) {
+				appendLog(line)
+			}
+		}
+
+		guard exit_code == 0, fields["video_title"]?.isEmpty == false else {
 			throw ShellError(message: "Look up failed, see log")
 		}
 
-		let resolved = await findTrack(fields)
+		lookup_stage = .details
+		status = "Searching for album and genre…"
+		track = pageTrack(fields, guess: pageGuess(fields))
+		track = await detailedTrack(fields)
+	}
+
+	private func detailedTrack(_ fields: [String: String], named: TrackGuess? = nil) async -> Track {
+		let resolved = await findTrack(fields, named: named)
 		let guess = resolved.guess
-		var track = Track()
-		track.title = guess.title
-		track.artist = guess.artist
-		track.artists = guess.artists.joined(separator: "; ")
+		var track = pageTrack(fields, guess: guess)
 		let site_album = fields["album"] ?? ""
 		let found = site_album.isEmpty
 			? await findAlbum(resolved, video_title: fields["video_title"] ?? "")
 			: matchingAlbum(named: site_album, title: guess.title, in: resolved.albums)
 		track.album_choices = resolved.albums
-		track.year = fields["year"] ?? ""
 		track.useAlbum(found, named: site_album.isEmpty ? nil : site_album)
 		if !site_album.isEmpty {
 			track.year = fields["year"] ?? ""
@@ -265,23 +370,28 @@ final class Model {
 	}
 
 	// A failed search must not fail the look-up
-	private func findTrack(_ fields: [String: String]) async -> ResolvedTrack {
+	private func findTrack(_ fields: [String: String], named: TrackGuess?) async -> ResolvedTrack {
 		let video_title = fields["video_title"] ?? ""
 		let uploader = fields["uploader"] ?? ""
-		let metadata = metadataTrack(fields)
-		let guess = metadata ?? guessTrack(videoTitle: video_title, uploader: uploader)
+		let guess = named ?? pageGuess(fields)
 		do {
-			if metadata != nil {
-				let match = try await appleMatch(title: guess.title, artist: guess.artist)
+			if named != nil || metadataTrack(fields) != nil {
+				let match = try await searchApple(title: guess.title, artist: guess.artist)
 				return ResolvedTrack(guess: guess, genre: match?.genre, albums: match?.albums ?? [])
 			}
-			return try await resolveTrack(guess, find_match: appleMatch) {
+			return try await resolveTrack(guess, find_match: searchApple) {
 				try await modelGuess(videoTitle: video_title, uploader: uploader)
 			}
 		} catch {
 			appendLog("!! Song search failed: \(error.localizedDescription)")
 			return ResolvedTrack(guess: guess)
 		}
+	}
+
+	private func searchApple(title: String, artist: String) async throws -> AppleMatch? {
+		try await Task.sleep(for: limit.wait(at: .now))
+		limit.record(at: .now)
+		return try await find_match(title, artist)
 	}
 
 	private func findAlbum(_ track: ResolvedTrack, video_title: String) async -> AppleAlbum? {
@@ -297,26 +407,108 @@ final class Model {
 		guard !busy else {
 			return
 		}
-		saved_file = nil
 		track.genre = genres.matched(track.genre)
+		stop_requested = false
+		if list != nil {
+			await work("Downloading the list") {
+				await self.saveList(to: folder, format: format, remove_non_music: remove_non_music)
+			}
+			return
+		}
+		saved_file = nil
 		await work("Downloading") {
-			try await self.saveTrack(self.track, from: trimmed(self.url), to: folder, format: format, remove_non_music: remove_non_music)
+			let temp_dir = makeTempFolder()
+			defer { try? FileManager.default.removeItem(at: temp_dir) }
+			let audio = try await self.fetchAudio(from: trimmed(self.url), into: temp_dir, format: format, remove_non_music: remove_non_music) { state in
+				switch state {
+				case .downloading(let value):
+					self.progress = value
+					self.status = "Downloading… \(Int(value * 100))%"
+				case .working(let text):
+					self.progress = nil
+					self.status = text
+				default:
+					break
+				}
+			}
+			try await self.saveTrack(self.track, from: audio, temp_dir: temp_dir, to: folder)
 		}
 	}
 
-	private func saveTrack(_ track: Track, from address: String, to folder: URL, format: AudioFormat, remove_non_music: Bool) async throws {
-		let temp_dir = FileManager.default.temporaryDirectory
-			.appendingPathComponent("trackget-\(UUID().uuidString)", isDirectory: true)
-		defer { try? FileManager.default.removeItem(at: temp_dir) }
+	func stop() {
+		stop_requested = true
+		status = "Stopping after this song…"
+	}
 
-		let (source, removed) = try await fetchAudio(from: address, into: temp_dir, format: format, remove_non_music: remove_non_music)
-		status = "Tagging…"
-		progress = nil
+	private func saveList(to folder: URL, format: AudioFormat, remove_non_music: Bool) async {
+		can_stop = true
+		defer {
+			can_stop = false
+			progress = nil
+		}
+		let waiting = list?.waiting ?? []
+		var saved = 0
+		for (number, song) in waiting.enumerated() where !stop_requested {
+			progress = Double(number) / Double(waiting.count)
+			status = "Downloading \(number + 1) of \(waiting.count): \(song.title)…"
+			do {
+				try await saveSong(song, to: folder, format: format, remove_non_music: remove_non_music)
+				setState(.saved, of: song.id)
+				saved += 1
+			} catch {
+				appendLog("!! \(song.title): \(error.localizedDescription)")
+				setState(.failed(error is DownloadRefused ? "Refused (403)" : error.localizedDescription), of: song.id)
+			}
+		}
+		status = "Saved \(saved) of \(waiting.count) songs" + (stop_requested ? ", stopped" : "")
+	}
+
+	private func saveSong(_ song: ListSong, to folder: URL, format: AudioFormat, remove_non_music: Bool) async throws {
+		guard let list, let index = list.songs.firstIndex(where: { $0.id == song.id }) else {
+			return
+		}
+		let temp_dir = makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: temp_dir) }
+		setState(.downloading(0), of: song.id)
+		let audio = try await fetchAudio(from: song.entry.url, into: temp_dir, format: format, remove_non_music: remove_non_music) { state in
+			setState(state, of: song.id)
+		}
+
+		setState(.working("Tagging…"), of: song.id)
+		let named = song.is_edited ? TrackGuess(artist: trimmed(song.artist), title: trimmed(song.title)) : nil
+		var target_folder = folder
+		let song_track: Track
+		if list.kind == .album {
+			let guess = named ?? metadataTrack(audio.fields) ?? TrackGuess(artist: song.artist, title: song.title)
+			song_track = list.albumTrack(at: index, guess: guess, details: track)
+			target_folder = albumFolder(in: folder, artist: track.parts_album_artist, album: track.album)
+		} else {
+			song_track = await detailedTrack(audio.fields, named: named)
+		}
+		try await saveTrack(song_track, from: audio, temp_dir: temp_dir, to: target_folder)
+		self.list?.songs[index].title = song_track.title
+		self.list?.songs[index].artist = song_track.artist
+		self.list?.songs[index].album = song_track.album
+	}
+
+	private func setState(_ state: SongState, of id: ListSong.ID) {
+		guard let index = list?.songs.firstIndex(where: { $0.id == id }) else {
+			return
+		}
+		list?.songs[index].state = state
+	}
+
+	private func saveTrack(_ track: Track, from audio: FetchedAudio, temp_dir: URL, to folder: URL) async throws {
+		let source = audio.file
+		if list == nil {
+			status = "Tagging…"
+			progress = nil
+		}
 		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
 		let cover = await fetchCover(track.cover_url, into: temp_dir)
 		if track.split_parts {
-			try await saveParts(of: track, from: source, cover: cover, removed: removed, to: folder)
+			try await saveParts(of: track, from: source, cover: cover, removed: audio.removed, to: folder)
 			genres.remember(track.genre)
 			return
 		}
@@ -324,7 +516,9 @@ final class Model {
 		try await writeAudio(from: source, to: target, tags: track.tags(ext: target.pathExtension), cover: cover, log: appendLog)
 		saved_file = target
 		genres.remember(track.genre)
-		status = "Saved \(target.lastPathComponent)"
+		if list == nil {
+			status = "Saved \(target.lastPathComponent)"
+		}
 	}
 
 	private func fetchCover(_ cover_url: URL?, into folder: URL) async -> URL? {
@@ -363,7 +557,33 @@ final class Model {
 		status = "Saved \(saved) of \(included.count) tracks"
 	}
 
-	private func fetchAudio(from address: String, into temp_dir: URL, format: AudioFormat, remove_non_music: Bool) async throws -> (URL, [Chapter]) {
+	private func fetchAudio(
+		from address: String,
+		into temp_dir: URL,
+		format: AudioFormat,
+		remove_non_music: Bool,
+		on_change: (SongState) -> Void
+	) async throws -> FetchedAudio {
+		try await retrying(
+			after: retry_waits,
+			when: { $0 is DownloadRefused && !stop_requested },
+			willRetry: {
+				appendLog("!! Download refused (403), trying again")
+				on_change(.working("Refused, retrying…"))
+			}
+		) {
+			try await fetchAudioOnce(from: address, into: temp_dir, format: format, remove_non_music: remove_non_music, on_change: on_change)
+		}
+	}
+
+	private func fetchAudioOnce(
+		from address: String,
+		into temp_dir: URL,
+		format: AudioFormat,
+		remove_non_music: Bool,
+		on_change: (SongState) -> Void
+	) async throws -> FetchedAudio {
+		var fields: [String: String] = [:]
 		var file_path: String?
 		var refused = false
 		var removed: [Chapter] = []
@@ -379,34 +599,35 @@ final class Model {
 			"-P", temp_dir.path,
 			"-o", "audio.%(ext)s",
 		]
-		arguments += format.arguments
+		arguments += metadataArguments(when: "after_move:") + format.arguments
 		if remove_non_music {
 			arguments += ["--sponsorblock-remove", "music_offtopic"]
 		}
 		arguments.append(address)
 
-		let status = try await runProcess(Tools.path("yt-dlp"), arguments) { line in
+		let exit_code = try await run_ytdlp(arguments) { line in
 			if line.hasPrefix("[progress] ") {
 				let percent = line.dropFirst(11).trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "%", with: "")
 				if let value = Double(percent) {
-					self.progress = value / 100
-					self.status = "Downloading… \(Int(value))%"
+					on_change(.downloading(value / 100))
 				}
 			} else if line.hasPrefix("[file] ") {
 				file_path = String(line.dropFirst(7))
 			} else if line.hasPrefix("[removed] ") {
 				removed = decodeChapters(String(line.dropFirst(10)))
-			} else {
+			} else if !readField(line, into: &fields) {
 				refused = refused || line.contains("HTTP Error 403")
-				self.appendLog(line)
+				appendLog(line)
 			}
 		}
 
-		guard status == 0, let file_path else {
-			// YouTube refuses some downloads at random, and the same one often works moments later
-			throw ShellError(message: refused ? "Download refused (403). Try again in a few seconds" : "yt-dlp failed, see log")
+		guard exit_code == 0, let file_path else {
+			if refused {
+				throw DownloadRefused()
+			}
+			throw ShellError(message: "yt-dlp failed, see log")
 		}
-		return (URL(fileURLWithPath: file_path), removed)
+		return FetchedAudio(file: URL(fileURLWithPath: file_path), removed: removed, fields: fields)
 	}
 
 	private func work(_ label: String, _ body: @MainActor () async throws -> Void) async {
@@ -427,6 +648,52 @@ final class Model {
 	func appendLog(_ line: String) {
 		log += line + "\n"
 	}
+}
+
+private struct FetchedAudio {
+	let file: URL
+	let removed: [Chapter]
+	let fields: [String: String]
+}
+
+private func makeTempFolder() -> URL {
+	FileManager.default.temporaryDirectory.appendingPathComponent("trackget-\(UUID().uuidString)", isDirectory: true)
+}
+
+private func metadataArguments(when moment: String = "") -> [String] {
+	[
+		"[track] %(track)s",
+		"[artist] %(artist)s",
+		"[artists] %(artists)j",
+		"[video_title] %(title)s",
+		"[uploader] %(uploader,channel)s",
+		"[album] %(album)s",
+		"[genre] %(genres.0,genre)s",
+		"[year] %(release_year,upload_date>%Y)s",
+		"[chapters] %(chapters)j",
+	].flatMap { ["--print", moment + $0] }
+}
+
+private func readField(_ line: String, into fields: inout [String: String]) -> Bool {
+	guard let match = line.firstMatch(of: /^\[(track|artist|artists|video_title|uploader|album|genre|year|chapters)\] (.*)$/) else {
+		return false
+	}
+	fields[String(match.1)] = clean(String(match.2))
+	return true
+}
+
+private func pageGuess(_ fields: [String: String]) -> TrackGuess {
+	metadataTrack(fields) ?? guessTrack(videoTitle: fields["video_title"] ?? "", uploader: fields["uploader"] ?? "")
+}
+
+private func pageTrack(_ fields: [String: String], guess: TrackGuess) -> Track {
+	var track = Track()
+	track.title = guess.title
+	track.artist = guess.artist
+	track.artists = guess.artists.joined(separator: "; ")
+	track.album = fields["album"] ?? ""
+	track.year = fields["year"] ?? ""
+	return track
 }
 
 func trimmed(_ value: String) -> String {

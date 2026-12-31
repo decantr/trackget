@@ -1,0 +1,347 @@
+import Foundation
+import Testing
+@testable import trackget
+
+private let album_id = "OLAK5uy_abc"
+private let album_url = "https://music.youtube.com/playlist?list=OLAK5uy_abc"
+private let playlist_url = "https://www.youtube.com/playlist?list=PLabc"
+
+private func entry(_ title: String?, uploader: String = "EDITORS", list_id: String = "PLabc", list_title: String = "Road Trip") -> ListEntry {
+	ListEntry(url: "https://a.example/\(title ?? "")", title: title, uploader: uploader, playlist_title: list_title, playlist_id: list_id)
+}
+
+struct ListAddressTests {
+	@Test(arguments: [album_url, playlist_url, "https://youtube.com/playlist?list=PL1&si=x", " https://music.youtube.com/browse/MPREb_gTAcphH99wE "])
+	func acceptsLists(address: String) {
+		#expect(isListAddress(address))
+	}
+
+	@Test(arguments: [
+		"https://www.youtube.com/watch?v=abc&list=PLabc",
+		"https://youtu.be/abc?list=PLabc",
+		"https://www.youtube.com/playlist",
+		"https://notyoutube.com/playlist?list=PLabc",
+		"https://music.youtube.com/browse/UCabc",
+		"",
+	])
+	func rejectsSongs(address: String) {
+		#expect(!isListAddress(address))
+	}
+}
+
+struct SongListTests {
+	@Test func readsAlbumFromListID() {
+		var list = SongList(kind: .playlist)
+		list.add(entry("Song - Remastered 2009", uploader: "Editors - Topic", list_id: album_id, list_title: "Album - Debut"))
+		#expect(list.kind == .album)
+		#expect(list.title == "Debut")
+		#expect([list.songs[0].title, list.songs[0].artist] == ["Song - Remastered 2009", "Editors"])
+	}
+
+	@Test func guessesNamesInPlaylist() {
+		var list = SongList(kind: .playlist)
+		list.add(entry("Toto - Africa (Official Video)", uploader: "TotoVEVO"))
+		list.add(entry("Song - Live", uploader: "Boston - Topic"))
+		#expect(list.kind == .playlist)
+		#expect(list.songs.map(\.title) == ["Africa", "Song - Live"])
+		#expect(list.songs.map(\.artist) == ["Toto", "Boston"])
+	}
+
+	@Test func leavesOutUnavailableSongs() {
+		var list = SongList(kind: .playlist)
+		for title in ["[Private video]", "[Deleted video]", nil, "One"] {
+			list.add(entry(title))
+		}
+		#expect(list.songs.map(\.include) == [false, false, false, true])
+		#expect(list.is_complete)
+	}
+
+	@Test func newKindKeepsEditedNames() {
+		var list = SongList(kind: .playlist)
+		list.add(entry("Toto - Africa"))
+		list.add(entry("Toto - Rosanna"))
+		list.add(entry("Toto - Hold the Line"))
+		list.songs[1].title = "Mine"
+		list.songs[2].state = .saved
+		list.setKind(.album)
+		#expect(list.songs.map(\.title) == ["Toto - Africa", "Mine", "Hold the Line"])
+	}
+
+	@Test func usesSpellingOfTheArtist() {
+		var list = SongList(kind: .album)
+		list.add(entry("One"))
+		list.add(entry("Two", uploader: "Other"))
+		list.add(entry("Three"))
+		list.songs[2].title = "Mine"
+		list.useSpelling(of: "Editors")
+		#expect(list.songs.map(\.artist) == ["Editors", "Other", "EDITORS"])
+		#expect(!list.songs[0].is_edited)
+	}
+
+	@Test func waitsOnlyForIncludedUnsavedSongs() {
+		var list = SongList(kind: .playlist)
+		for title in ["One", "Two", "Three"] {
+			list.add(entry(title))
+		}
+		list.songs[0].state = .saved
+		list.songs[1].include = false
+		#expect(list.waiting.map(\.title) == ["Three"])
+		#expect(!list.has_only_failed)
+		list.songs[2].state = .failed("x")
+		#expect(list.has_only_failed)
+		list.songs[2].artist = " "
+		#expect(!list.is_complete)
+		list.songs[2].state = .saved
+		#expect(!list.is_complete && !list.has_only_failed)
+	}
+
+	@Test func givesDiscOnlyToSingleDiscAlbums() {
+		var list = SongList(kind: .album)
+		list.add(entry("One"))
+		list.add(entry("Two"))
+		var details = Track()
+		let guess = TrackGuess(artist: "Editors", title: "Two", featured: ["Guest"])
+		for (discs, disc) in [(1, "1/1"), (2, "")] {
+			details.useAlbum(AppleAlbum(name: "Debut", artist: "Editors", release_date: "2007", track_number: "1/9", disc_count: discs, disc_number: "1/\(discs)"))
+			let track = list.albumTrack(at: 1, guess: guess, details: details)
+			#expect([track.title, track.artists, track.album, track.year, track.track_number, track.disc_number] == ["Two", "Editors; Guest", "Debut", "2007", "2/2", disc])
+		}
+	}
+
+	@Test func namesAlbumFolder() {
+		let folder = albumFolder(in: URL(fileURLWithPath: "/music"), artist: "AC/DC", album: "...And: More")
+		#expect(folder.path == "/music/AC-DC/_..And- More")
+	}
+}
+
+@MainActor
+private final class FakeYtDlp {
+	var titles = ["One", "Two", "Three"]
+	var list_id = "PLabc"
+	var refusals: [String: Int] = [:]
+	var broken: Set<String> = []
+	var opens_pages = true
+	var downloads: [String] = []
+	var looked_up: [String] = []
+	var stages: [LookupStage?] = []
+	var onDownload: () -> Void = {}
+	weak var model: Model?
+
+	func run(_ arguments: [String], onLine: (String) -> Void) async throws -> Int32 {
+		stages.append(model?.lookup_stage)
+		let title = arguments.last!.components(separatedBy: "/").last!
+		if arguments.contains("--flat-playlist") {
+			for title in titles {
+				onLine(#"[song] {"url": "https://a.example/\#(title)", "title": "\#(title)", "uploader": "EDITORS", "playlist_title": "Album - Debut", "playlist_id": "\#(list_id)"}"#)
+			}
+			return 0
+		}
+		let fields = ["[track] \(title)", "[artists] [\"Editors\", \"Guest\"]", "[video_title] \(title)", "[uploader] EDITORS", "[album] Debut", "[genre] Rock", "[year] 2007", "[chapters] NA"]
+		if arguments.contains("--skip-download") {
+			looked_up.append(title)
+			if opens_pages {
+				fields.forEach(onLine)
+			}
+			return opens_pages ? 0 : 1
+		}
+		downloads.append(title)
+		onDownload()
+		if refusals[title, default: 0] > 0 {
+			refusals[title]! -= 1
+			onLine("ERROR: HTTP Error 403: Forbidden")
+			return 1
+		}
+		if broken.contains(title) {
+			return 1
+		}
+		let folder = arguments[arguments.firstIndex(of: "-P")! + 1]
+		try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+		try await runFfmpeg(["-f", "lavfi", "-i", "sine=d=1", "\(folder)/audio.mp3"])
+		fields.forEach(onLine)
+		onLine("[progress]  50.0%")
+		onLine("[file] \(folder)/audio.mp3")
+		return 0
+	}
+}
+
+@MainActor
+struct ListDownloadTests {
+	private let fake = FakeYtDlp()
+	private let model: Model
+	private let folder: URL
+
+	init() throws {
+		folder = try makeFolder()
+		let album = AppleAlbum(name: "Debut", artist: "Editors", release_date: "2007", track_number: "7/9", disc_count: 1, disc_number: "1/1")
+		model = Model(
+			genres: GenreList(defaults: nil),
+			retry_waits: [.zero, .zero],
+			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
+			find_match: { _, artist in AppleMatch(artist: artist, genre: "Alternative", albums: [album]) }
+		)
+		fake.model = model
+	}
+
+	private func lookUp(_ address: String) async {
+		model.url = address
+		await model.lookUp()
+	}
+
+	private func download() async {
+		await model.download(to: folder, format: .mp3, remove_non_music: false)
+	}
+
+	private func files(_ path: String = "") throws -> [String] {
+		try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent(path).path).filter { $0.hasSuffix(".mp3") }.sorted()
+	}
+
+	@Test func looksUpAlbumInStagesAndOpensOneSong() async {
+		fake.list_id = album_id
+		await lookUp(album_url)
+		#expect(fake.stages == [.list, .song])
+		#expect(fake.looked_up == ["One"])
+		#expect(model.lookup_stage == nil)
+		#expect(model.list?.songs.map(\.artist) == ["Editors", "Editors", "Editors"])
+		#expect([model.track.album, model.track.album_artist, model.track.year, model.track.genre] == ["Debut", "Editors", "2007", "Alternative"])
+		#expect(model.can_download)
+	}
+
+	@Test func opensNoSongOfPlaylistBeforeTheDownload() async {
+		await lookUp(playlist_url)
+		#expect(fake.looked_up.isEmpty)
+		#expect(model.list?.songs.count == 3)
+		#expect(model.can_download)
+	}
+
+	@Test func albumStillWorksWhenItsFirstSongDoesNotOpen() async {
+		fake.list_id = album_id
+		fake.opens_pages = false
+		await lookUp(album_url)
+		#expect([model.track.album, model.track.album_artist] == ["Debut", "EDITORS"])
+		#expect(model.can_download)
+		model.track.album = " "
+		#expect(!model.can_download)
+	}
+
+	@Test func savesAlbumWithSharedDetails() async throws {
+		fake.list_id = album_id
+		await lookUp(album_url)
+		model.list?.songs[0].include = false
+		model.list?.songs[2].title = "Mine"
+		await download()
+		#expect(try files("Editors/Debut") == ["Editors - Mine.mp3", "Editors - Two (feat. Guest).mp3"])
+		let tags = try await readAudioInfo(folder.appendingPathComponent("Editors/Debut/Editors - Two (feat. Guest).mp3")).tags
+		#expect(["album", "album_artist", "date", "genre", "track", "disc"].map { tags[$0] } == ["Debut", "Editors", "2007", "Alternative", "2/3", "1/1"])
+		#expect(model.status == "Saved 2 of 2 songs")
+		#expect(!model.can_download)
+	}
+
+	@Test func savesPlaylistSongsWithTheirOwnDetails() async throws {
+		await lookUp(playlist_url)
+		model.list?.songs[1].artist = "Mine"
+		await download()
+		#expect(try files() == ["Editors - One (feat. Guest).mp3", "Editors - Three (feat. Guest).mp3", "Mine - Two.mp3"])
+		let tags = try await readAudioInfo(folder.appendingPathComponent("Editors - One (feat. Guest).mp3")).tags
+		#expect(["album", "track"].map { tags[$0] } == ["Debut", "7/9"])
+		#expect(model.list?.songs.map(\.album) == ["Debut", "Debut", "Debut"])
+	}
+
+	@Test func retriesRefusedSongAndContinuesAfterFailure() async throws {
+		fake.refusals = ["One": 2, "Two": 3]
+		await lookUp(playlist_url)
+		await download()
+		#expect(fake.downloads == ["One", "One", "One", "Two", "Two", "Two", "Three"])
+		#expect(model.list?.songs.map(\.state) == [.saved, .failed("Refused (403)"), .saved])
+		#expect(model.status == "Saved 2 of 3 songs")
+		#expect(model.list?.has_only_failed == true)
+
+		fake.downloads = []
+		await download()
+		#expect(fake.downloads == ["Two"])
+		#expect(try files().count == 3)
+	}
+
+	@Test func stopFinishesTheCurrentSong() async throws {
+		await lookUp(playlist_url)
+		fake.onDownload = { [model] in
+			#expect(model.can_stop)
+			model.stop()
+		}
+		await download()
+		#expect(fake.downloads == ["One"])
+		#expect(model.list?.songs.map(\.state) == [.saved, .waiting, .waiting])
+		#expect(model.status == "Saved 1 of 3 songs, stopped")
+		#expect(!model.can_stop)
+
+		fake.onDownload = {}
+		await download()
+		#expect(fake.downloads == ["One", "Two", "Three"])
+	}
+
+	@Test func retriesOnlyRefusedSongs() async {
+		fake.broken = ["One"]
+		await lookUp(playlist_url)
+		await download()
+		#expect(fake.downloads == ["One", "Two", "Three"])
+		#expect(model.list?.songs[0].state == .failed("yt-dlp failed, see log"))
+	}
+
+	@Test func waitsForTheSearchLimit() async {
+		let model = Model(
+			genres: GenreList(defaults: nil),
+			limit: SearchLimit(count: 1, window: .milliseconds(400)),
+			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
+			find_match: { _, _ in nil }
+		)
+		model.url = "https://a.example/One"
+		await model.lookUp()
+		let start = ContinuousClock.now
+		await model.lookUp()
+		#expect(ContinuousClock.now - start > .milliseconds(200))
+	}
+
+	@Test func stopEndsRetries() async {
+		fake.refusals = ["One": 9]
+		await lookUp(playlist_url)
+		fake.onDownload = { [model] in model.stop() }
+		await download()
+		#expect(fake.downloads == ["One"])
+	}
+
+	@Test func retriesRefusedSingleSong() async throws {
+		fake.refusals = ["One": 1]
+		await lookUp("https://a.example/One")
+		#expect(model.list == nil)
+		await download()
+		#expect(fake.downloads == ["One", "One"])
+		#expect(model.status == "Saved Editors - One (feat. Guest).mp3")
+	}
+
+	@Test func playlistChangedToAlbumGetsDetails() async {
+		await lookUp(playlist_url)
+		await model.setListKind(.album)
+		#expect(model.track.album == "Debut")
+		#expect(fake.looked_up == ["One"])
+		await model.setListKind(.playlist)
+		await model.setListKind(.album)
+		#expect(fake.looked_up == ["One"])
+	}
+
+	@Test func failedLookUpKeepsTheOldSong() async {
+		await lookUp("https://a.example/One")
+		fake.opens_pages = false
+		await lookUp("https://a.example/Two")
+		#expect(model.track.title == "One (feat. Guest)")
+		fake.titles = []
+		await lookUp(playlist_url)
+		#expect(model.list == nil)
+		#expect(model.track.title == "One (feat. Guest)")
+		#expect(!model.can_download)
+	}
+
+	@Test func newURLDropsTheList() async {
+		await lookUp(playlist_url)
+		model.url = "https://a.example/One"
+		#expect(model.list == nil)
+	}
+}

@@ -90,7 +90,7 @@ private func extractFeaturing(_ text: String) -> (String, String?) {
 	return (text, nil)
 }
 
-private func cleanChannel(_ name: String) -> String {
+func cleanChannel(_ name: String) -> String {
 	var result = name
 		.replacing(/\s*-\s*Topic$/, with: "")
 		.replacing(/VEVO$/, with: "")

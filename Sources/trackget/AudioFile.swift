@@ -362,8 +362,12 @@ func detectSilence(_ file: URL, noise: String = "-40dB", seconds: Double = 1) as
 	return spans
 }
 
+func safeName(_ name: String) -> String {
+	name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+}
+
 func uniqueFile(in folder: URL, name: String, ext: String) -> URL {
-	let safe_name = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+	let safe_name = safeName(name)
 	var candidate = folder.appendingPathComponent("\(safe_name).\(ext)")
 	var counter = 2
 	while FileManager.default.fileExists(atPath: candidate.path) {

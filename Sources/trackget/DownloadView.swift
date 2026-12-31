@@ -26,25 +26,15 @@ struct DownloadView: View {
 					}
 				}
 
-				Section {
-					TextField("Title", text: $model.track.title)
-					TextField("Artist", text: $model.track.artist)
-					GenreField(genre: $model.track.genre, genres: model.genres)
-					if !model.track.album_choices.isEmpty {
-						AlbumPicker(name: model.track.album, cover: model.track.cover_url, albums: model.track.album_choices, chosen: model.track.apple_album) { model.track.useAlbum($0) }
+				if let list = model.list {
+					SongListView(model: model, list: list)
+				} else if let stage = model.lookup_stage {
+					loadingSection(stage)
+				} else {
+					songSection
+					if !model.track.title.isEmpty || !model.track.parts.isEmpty {
+						partsSection
 					}
-					ClickableDisclosure(title: "More details", is_expanded: $show_more) {
-						TextField("Album", text: $model.track.album)
-						TextField("All artists", text: $model.track.artists, prompt: Text("Artist; Featured artist"))
-						TextField("Album artist", text: $model.track.album_artist)
-						TextField("Year", text: $model.track.year)
-						TextField("Track number", text: $model.track.track_number)
-						TextField("Disc number", text: $model.track.disc_number)
-					}
-				}
-
-				if !model.track.title.isEmpty || !model.track.parts.isEmpty {
-					partsSection
 				}
 
 				Section {
@@ -90,6 +80,45 @@ struct DownloadView: View {
 			lines.append("TrackGet \(app_update.version) is available. TrackGet restarts after the update, so you must enter the song again.")
 		}
 		return lines.joined(separator: "\n\n")
+	}
+
+	private func loadingSection(_ stage: LookupStage) -> some View {
+		Section {
+			LoadingRow(label: "Title", text: stage == .details ? model.track.title : "")
+			LoadingRow(label: "Artist", text: stage == .details ? model.track.artist : "")
+			LoadingRow(label: "Genre")
+			LoadingRow(label: "Album", text: stage == .details ? model.track.album : "")
+		}
+	}
+
+	private var songSection: some View {
+		Section {
+			TextField("Title", text: $model.track.title)
+			TextField("Artist", text: $model.track.artist)
+			GenreField(genre: $model.track.genre, genres: model.genres)
+			if !model.track.album_choices.isEmpty {
+				AlbumPicker(name: model.track.album, cover: model.track.cover_url, albums: model.track.album_choices, chosen: model.track.apple_album) { model.track.useAlbum($0) }
+			}
+			ClickableDisclosure(title: "More details", is_expanded: $show_more) {
+				TextField("Album", text: $model.track.album)
+				TextField("All artists", text: $model.track.artists, prompt: Text("Artist; Featured artist"))
+				TextField("Album artist", text: $model.track.album_artist)
+				TextField("Year", text: $model.track.year)
+				TextField("Track number", text: $model.track.track_number)
+				TextField("Disc number", text: $model.track.disc_number)
+			}
+		}
+	}
+
+	private var download_label: String {
+		guard let list = model.list else {
+			return "Download"
+		}
+		let count = list.waiting.count
+		if list.has_only_failed {
+			return "Retry Failed (\(count))"
+		}
+		return count == 1 ? "Download 1 Song" : "Download \(count) Songs"
 	}
 
 	private var partsSection: some View {
@@ -158,14 +187,20 @@ struct DownloadView: View {
 				Button("Show in Finder") {
 					NSWorkspace.shared.activateFileViewerSelecting([saved_file])
 				}
-				Button("Edit") { edit(saved_file) }
-					.disabled(!can_edit)
-					.help("Trim or split this file in the Edit tab")
+				if model.list == nil {
+					Button("Edit") { edit(saved_file) }
+						.disabled(!can_edit)
+						.help("Trim or split this file in the Edit tab")
+				}
 			}
-			if model.can_download && trimmed(model.track.genre).isEmpty {
+			if model.can_stop {
+				Button("Stop", action: model.stop)
+					.help("Finishes the current song first")
+			}
+			if model.can_download && model.list?.kind != .playlist && trimmed(model.track.genre).isEmpty {
 				NoGenreWarning()
 			}
-			Button("Download") {
+			Button(download_label) {
 				if model.should_offer_update {
 					show_update_prompt = true
 				} else {

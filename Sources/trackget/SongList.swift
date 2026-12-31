@@ -1,0 +1,158 @@
+import Foundation
+
+enum ListKind {
+	case album, playlist
+}
+
+enum SongState: Equatable {
+	case waiting
+	case downloading(Double)
+	case working(String)
+	case saved
+	case failed(String)
+}
+
+struct ListEntry: Decodable, Equatable {
+	let url: String
+	let title: String?
+	var uploader: String?
+	var channel: String?
+	var duration: Double?
+	var playlist_title: String?
+	var playlist_id: String?
+
+	// yt-dlp lists these, but nobody can download them
+	var is_unavailable: Bool { title == nil || ["[Private video]", "[Deleted video]"].contains(title) }
+
+	// Album tracks have clean titles, where a dash is part of the name, such as "Song - Remastered 2009"
+	func guess(for kind: ListKind) -> TrackGuess {
+		let name = uploader ?? channel ?? ""
+		if kind == .album || name.hasSuffix(" - Topic") {
+			return TrackGuess(artist: cleanChannel(name), title: title ?? "")
+		}
+		return guessTrack(videoTitle: title ?? "", uploader: name)
+	}
+}
+
+struct ListSong: Identifiable, Equatable {
+	let id = UUID()
+	let entry: ListEntry
+	var include: Bool
+	var title: String
+	var artist: String
+	var album = ""
+	var state = SongState.waiting
+	private var found: TrackGuess
+
+	init(_ entry: ListEntry, kind: ListKind) {
+		self.entry = entry
+		include = !entry.is_unavailable
+		found = entry.guess(for: kind)
+		title = found.title
+		artist = found.artist
+	}
+
+	var is_edited: Bool { trimmed(title) != found.title || trimmed(artist) != found.artist }
+	var is_complete: Bool { !trimmed(title).isEmpty && !trimmed(artist).isEmpty }
+
+	mutating func use(_ guess: TrackGuess) {
+		found = guess
+		title = guess.title
+		artist = guess.artist
+	}
+}
+
+struct SongList {
+	private(set) var kind: ListKind
+	var title = ""
+	var songs: [ListSong] = []
+
+	init(kind: ListKind) {
+		self.kind = kind
+	}
+
+	var waiting: [ListSong] { songs.filter { $0.include && $0.state != .saved } }
+	var is_complete: Bool { !waiting.isEmpty && waiting.allSatisfy(\.is_complete) }
+
+	var has_only_failed: Bool {
+		!waiting.isEmpty && waiting.allSatisfy { song in
+			if case .failed = song.state { true } else { false }
+		}
+	}
+
+	mutating func add(_ entry: ListEntry) {
+		if songs.isEmpty {
+			title = (entry.playlist_title ?? "").replacing(/^Album\s-\s/, with: "")
+			if isAlbumID(entry.playlist_id ?? "") {
+				kind = .album
+			}
+		}
+		songs.append(ListSong(entry, kind: kind))
+	}
+
+	mutating func setKind(_ new_kind: ListKind) {
+		kind = new_kind
+		for index in songs.indices where !songs[index].is_edited && songs[index].state != .saved {
+			songs[index].use(songs[index].entry.guess(for: new_kind))
+		}
+	}
+
+	// A channel name such as "EDITORS" is often not how the artist spells it
+	mutating func useSpelling(of artist: String) {
+		for index in songs.indices where !songs[index].is_edited && matchKey(songs[index].artist) == matchKey(artist) {
+			songs[index].use(TrackGuess(artist: artist, title: songs[index].title))
+		}
+	}
+
+	func albumTrack(at index: Int, guess: TrackGuess, details: Track) -> Track {
+		var track = details
+		track.title = guess.title
+		track.artist = guess.artist
+		track.artists = guess.artists.joined(separator: "; ")
+		track.track_number = "\(index + 1)/\(songs.count)"
+		// The list counts through all discs
+		track.disc_number = details.apple_album?.disc_count == 1 ? details.disc_number : ""
+		track.parts = []
+		track.split_parts = false
+		track.chapter_count = 0
+		return track
+	}
+}
+
+func isAlbumID(_ id: String) -> Bool {
+	id.hasPrefix("OLAK5uy_")
+}
+
+// A song that was opened from a playlist also has a list in its address, but there the user wants the song
+func isListAddress(_ text: String) -> Bool {
+	guard let url = URLComponents(string: trimmed(text)), let host = url.host?.lowercased(), host == "youtube.com" || host.hasSuffix(".youtube.com") else {
+		return false
+	}
+	return (url.path == "/playlist" && url.queryItems?.contains { $0.name == "list" } == true)
+		|| url.path.hasPrefix("/browse/MPREb_")
+}
+
+func albumFolder(in folder: URL, artist: String, album: String) -> URL {
+	[artist, album].reduce(folder) { parent, name in
+		// Finder hides a folder that starts with a dot
+		parent.appendingPathComponent(safeName(trimmed(name)).replacing(/^\./, with: "_"), isDirectory: true)
+	}
+}
+
+@MainActor
+func retrying<Value>(
+	after waits: [Duration],
+	when should_retry: (Error) -> Bool,
+	willRetry: () -> Void,
+	_ body: () async throws -> Value
+) async throws -> Value {
+	for wait in waits {
+		do {
+			return try await body()
+		} catch where should_retry(error) {
+			willRetry()
+			try await Task.sleep(for: wait)
+		}
+	}
+	return try await body()
+}
