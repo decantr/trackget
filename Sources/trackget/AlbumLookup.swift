@@ -96,11 +96,11 @@ func albumPlaces(of titles: [String], in tracks: [AppleSong], album: String) -> 
 	var unused = Set(tracks.indices)
 	var found: [Int?] = titles.map { _ in nil }
 
-	func match(by key: (String) -> String) {
+	func match<Key>(by key: (String) -> Key, isSame: (Key, Key) -> Bool) {
 		let track_keys = tracks.map { key($0.trackName) }
 		for (index, title_key) in titles.map(key).enumerated() where found[index] == nil {
 			// An album can have the same title twice, such as "In the Flesh?" and "In the Flesh"
-			let nearest = unused.filter { track_keys[$0] == title_key }.min { (abs($0 - index), $0) < (abs($1 - index), $1) }
+			let nearest = unused.filter { isSame(track_keys[$0], title_key) }.min { (abs($0 - index), $0) < (abs($1 - index), $1) }
 			if let nearest {
 				found[index] = nearest
 				unused.remove(nearest)
@@ -108,8 +108,10 @@ func albumPlaces(of titles: [String], in tracks: [AppleSong], album: String) -> 
 		}
 	}
 
-	match { matchKey(withoutCredits($0)) }
-	match { ([matchKey(withoutVersionNotes($0))] + recordingWords("\($0) \(album)").sorted()).joined(separator: " ") }
+	match(by: { matchKey(withoutCredits($0)) }, isSame: ==)
+	match(by: { ([matchKey(withoutVersionNotes($0))] + recordingWords("\($0) \(album)").sorted()).joined(separator: " ") }, isSame: ==)
+	// One site can list "Lovers in Japan / Reign of Love" under its first song only
+	match(by: { (songs: songKeys($0), words: recordingWords("\($0) \(album)")) }, isSame: { !$0.songs.isDisjoint(with: $1.songs) && $0.words == $1.words })
 	guard !titles.isEmpty, found.count(where: { $0 != nil }) * 2 >= titles.count else {
 		return nil
 	}

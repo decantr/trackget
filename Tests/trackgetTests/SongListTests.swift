@@ -212,6 +212,15 @@ struct AlbumPlaceTests {
 		#expect(labels(["Two", "Zwei", "Three"], tracks) == ["2", nil, "3"])
 	}
 
+	@Test func findsSongOfDoubleTitle() {
+		let tracks = [appleTrack("One / Two", 1), appleTrack("One (Sun Mix)", 2), appleTrack("Three", 3), appleTrack("Four", 4)]
+		#expect(labels(["One", "One (Sun Mix)", "Three"], tracks) == ["1", "2", "3"])
+		#expect(labels(["Two", "Three"], tracks) == ["1", "3"])
+		#expect(labels(["Three / Five", "Four"], tracks) == ["3", "4"])
+		#expect(labels(["Two (Live)", "Three"], tracks) == [nil, "3"])
+		#expect(labels(["Four / One", "Four"], tracks) == ["1", "4"])
+	}
+
 	@Test func refusesAnotherAlbum() {
 		let tracks = [appleTrack("One", 1), appleTrack("Two", 2), appleTrack("Three", 3)]
 		#expect(labels(["One", "B", "C"], tracks) == nil)
