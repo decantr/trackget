@@ -351,12 +351,12 @@ final class Model {
 
 	// The songs can still download when the first one does not open
 	private func lookUpAlbum() async {
-		guard let list, let first = list.songs.first(where: \.include) else {
+		guard let list, list.songs.contains(where: \.include) else {
 			return
 		}
 		let old_track = track
 		do {
-			try await lookUpTrack(first.entry.url)
+			try await lookUpFirstSong(of: list)
 			self.list?.useSpelling(of: track.artist)
 			fillAlbumNames()
 			let found = track
@@ -372,6 +372,19 @@ final class Model {
 		}
 		await findPlaces()
 		self.list?.has_details = !search_failed
+	}
+
+	private func lookUpFirstSong(of list: SongList) async throws {
+		// Each song page takes seconds, so an album with many restricted songs must not try them all
+		for song in list.songs.filter(\.include).prefix(3) {
+			do {
+				try await lookUpTrack(song.entry.url)
+				return
+			} catch is AgeRestricted {
+				markAgeRestricted(song)
+			}
+		}
+		throw AgeRestricted()
 	}
 
 	private func fillAlbumNames() {
@@ -575,10 +588,7 @@ final class Model {
 				setState(.saved, of: song.id)
 				saved += 1
 			} catch is AgeRestricted {
-				appendLog("!! \(song.title): \(AgeRestricted().localizedDescription)")
-				setState(.failed(AgeRestricted.label), of: song.id)
-				// Retry Failed must not try this song again
-				leaveOut(song.id)
+				markAgeRestricted(song)
 			} catch {
 				appendLog("!! \(song.title): \(error.localizedDescription)")
 				setState(.failed(error is DownloadRefused ? "Refused (403)" : error.localizedDescription), of: song.id)
@@ -647,11 +657,13 @@ final class Model {
 		}
 	}
 
-	private func leaveOut(_ id: ListSong.ID) {
-		guard let index = list?.songs.firstIndex(where: { $0.id == id }) else {
-			return
+	private func markAgeRestricted(_ song: ListSong) {
+		appendLog("!! \(song.title): \(AgeRestricted().localizedDescription)")
+		setState(.failed(AgeRestricted.label), of: song.id)
+		// Retry Failed must not try this song again
+		if let index = list?.songs.firstIndex(where: { $0.id == song.id }) {
+			list?.songs[index].include = false
 		}
-		list?.songs[index].include = false
 	}
 
 	private func setState(_ state: SongState, of id: ListSong.ID) {

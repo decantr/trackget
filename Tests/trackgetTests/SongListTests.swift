@@ -259,6 +259,7 @@ private final class FakeYtDlp {
 	var refusals: [String: Int] = [:]
 	var broken: Set<String> = []
 	var error_line = ""
+	var restricted: Set<String> = []
 	var opens_pages = true
 	var list_exit_code: Int32 = 0
 	var chapters = "NA"
@@ -283,6 +284,10 @@ private final class FakeYtDlp {
 		let fields = all_fields.filter { has_song_details || !$0.hasPrefix("[track]") && !$0.hasPrefix("[artists]") }
 		if arguments.contains("--skip-download") {
 			looked_up.append(title)
+			if restricted.contains(title) {
+				onLine(age_error)
+				return 1
+			}
 			if opens_pages {
 				fields.forEach(onLine)
 			}
@@ -822,6 +827,36 @@ struct ListDownloadTests {
 		fake.broken = []
 		await download()
 		#expect(model.list?.songs.map(\.state) == [.saved, .saved, .saved])
+	}
+
+	@Test func albumDetailsComeFromTheNextSong() async throws {
+		fake.list_id = album_id
+		fake.restricted = ["One"]
+		await lookUp(album_url)
+		#expect(fake.looked_up == ["One", "Two"])
+		#expect([model.track.album, model.track.genre, model.track.year] == ["Debut", "Alternative", "2007"])
+		#expect(model.list?.songs.map(\.state) == [.failed("Age-restricted"), .waiting, .waiting])
+		#expect(model.list?.songs.map(\.include) == [false, true, true])
+		#expect(model.status == "Found \"Debut\", 3 songs")
+		await download()
+		#expect(try files("Editors/Debut") == ["Editors - Three (feat. Guest).mp3", "Editors - Two (feat. Guest).mp3"])
+	}
+
+	@Test func albumLookUpOpensAtMostThreeSongs() async {
+		fake.list_id = album_id
+		fake.titles = ["One", "Two", "Three", "Four"]
+		fake.restricted = ["One", "Two", "Three", "Four"]
+		await lookUp(album_url)
+		#expect(fake.looked_up == ["One", "Two", "Three"])
+		#expect(model.status.hasSuffix("Some details did not load, see log"))
+		#expect(model.track.album == "Debut")
+	}
+
+	@Test func otherErrorsDoNotOpenMoreSongs() async {
+		fake.list_id = album_id
+		fake.opens_pages = false
+		await lookUp(album_url)
+		#expect(fake.looked_up == ["One"])
 	}
 
 	@Test func singleSongSaysItIsAgeRestricted() async {
