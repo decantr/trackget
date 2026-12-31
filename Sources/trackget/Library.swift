@@ -44,9 +44,9 @@ struct LibrarySong: Identifiable {
 	}
 	var missing_text: String { missing.joined(separator: ", ") }
 
-	// Without an album, a split names it after the whole song, such as "Foreplay / Long Time", and numbers the parts 1/2 and 2/2
 	var search_title: String { whole_song ?? title }
 
+	// Without an album, a split names it after the whole song, such as "Foreplay / Long Time", and numbers the parts 1/2 and 2/2
 	var whole_song: String? {
 		guard let album = tags["album"], isMedley([(true, title)], of: album) else {
 			return nil

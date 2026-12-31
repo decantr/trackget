@@ -177,6 +177,7 @@ struct AppleCacheTests {
 	@Test func tabsShareTheCacheAndSkipTheWait() async throws {
 		let files = try makeFolder()
 		let file = try await makeSong("song.mp3", tags: ["title=One (feat. Guest)", "artist=Editors"], in: files)
+		let start = ContinuousClock.now
 		let limit = AppleLimit(SearchLimit(count: 1, window: .seconds(60)))
 		let cache = cache(limit: limit)
 		let genres = GenreList(defaults: nil)
@@ -213,5 +214,6 @@ struct AppleCacheTests {
 		await findAllDetails(library)
 		#expect(library.songs[0].new_genre == "Rock")
 		#expect(searches == 1)
+		#expect(ContinuousClock.now - start < .seconds(30))
 	}
 }

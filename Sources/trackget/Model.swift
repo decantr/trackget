@@ -66,6 +66,7 @@ final class Model {
 	private let lock: WriteLock
 	@ObservationIgnored var file_changed: (URL, URL) async -> Void = { _, _ in }
 	@ObservationIgnored private var stop_requested = false
+	@ObservationIgnored private var search_failed = false
 	@ObservationIgnored private var failed_covers = 0
 	private let limit: AppleLimit
 	private let cache: AppleCache
@@ -323,7 +324,8 @@ final class Model {
 		if stop_requested {
 			return ". Stopped before all details were found"
 		}
-		return list?.kind == .album && list?.has_details == false ? ". The album details did not load, see log" : ""
+		let is_album_incomplete = list?.kind == .album && list?.has_details == false
+		return search_failed || is_album_incomplete ? ". Some details did not load, see log" : ""
 	}
 
 	func setListKind(_ kind: ListKind) async {
@@ -347,15 +349,24 @@ final class Model {
 		guard let list, let first = list.songs.first(where: \.include) else {
 			return
 		}
+		let old_track = track
 		do {
 			try await lookUpTrack(first.entry.url)
-			self.list?.has_details = true
 			self.list?.useSpelling(of: track.artist)
+			fillAlbumNames()
+			let found = track
+			track.keepEdits(of: old_track, since: list.found_details)
+			self.list?.found_details = found
 		} catch {
+			search_failed = true
 			appendLog("!! Album look up failed: \(error.localizedDescription)")
+			fillAlbumNames()
+			if list.found_details.album.isEmpty {
+				self.list?.found_details = track
+			}
 		}
-		fillAlbumNames()
 		await findPlaces()
+		self.list?.has_details = !search_failed
 	}
 
 	private func fillAlbumNames() {
@@ -392,6 +403,7 @@ final class Model {
 			}
 			list?.setPlaces(places)
 		} catch {
+			search_failed = true
 			appendLog("!! Track number search failed: \(error.localizedDescription)")
 		}
 	}
@@ -454,6 +466,7 @@ final class Model {
 				try await modelGuess(videoTitle: video_title, uploader: uploader)
 			}
 		} catch {
+			search_failed = true
 			appendLog("!! Song search failed: \(error.localizedDescription)")
 			return ResolvedTrack(guess: guess)
 		}
@@ -516,9 +529,13 @@ final class Model {
 					break
 				}
 			}
+			self.failed_covers = 0
 			let cover = await self.fetchCover(self.track.cover_url)
 			defer { cover.map { try? FileManager.default.removeItem(at: $0) } }
 			try await self.saveTrack(self.track, from: audio, cover: cover, to: folder)
+			if self.failed_covers > 0 {
+				self.status += ", no album cover"
+			}
 		}
 	}
 
@@ -752,6 +769,7 @@ final class Model {
 	private func work(_ label: String, _ body: @MainActor () async throws -> Void) async {
 		busy = true
 		stop_requested = false
+		search_failed = false
 		progress = nil
 		status = "\(label)…"
 		appendLog("== \(label)")

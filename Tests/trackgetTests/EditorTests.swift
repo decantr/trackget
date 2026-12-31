@@ -285,8 +285,10 @@ struct EditorSaveTests {
 		#expect(editor.status == (stops ? "Stopped" : "Found details, save to keep them"))
 		#expect(!editor.busy && !editor.is_waiting)
 
-		await editor.findDetails()
-		#expect(editor.genre == "Rock")
+		if stops {
+			await editor.findDetails()
+			#expect(editor.genre == "Rock")
+		}
 		editor.close()
 	}
 

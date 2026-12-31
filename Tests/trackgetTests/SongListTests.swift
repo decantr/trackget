@@ -227,6 +227,7 @@ private final class FakeApple {
 	var requested: [Int] = []
 	var covers = 0
 	var failing_covers = 0
+	var search_fails = false
 	var artist: String?
 	var onSearch: () -> Void = {}
 
@@ -317,6 +318,9 @@ struct ListDownloadTests {
 			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
 			find_match: { [apple] _, artist in
 				apple.onSearch()
+				if apple.search_fails {
+					throw ShellError(message: "offline")
+				}
 				return AppleMatch(artist: apple.artist ?? artist, genre: "Alternative", albums: [album])
 			},
 			find_tracks: { [apple] in try apple.find($0) },
@@ -403,7 +407,7 @@ struct ListDownloadTests {
 		await lookUp(album_url)
 		#expect([model.track.album, model.track.album_artist] == ["Debut", "EDITORS"])
 		#expect(model.can_download)
-		#expect(model.status == "Found \"Debut\", 3 songs. The album details did not load, see log")
+		#expect(model.status == "Found \"Debut\", 3 songs. Some details did not load, see log")
 		model.track.album = " "
 		#expect(!model.can_download)
 	}
@@ -414,12 +418,85 @@ struct ListDownloadTests {
 		await lookUp(album_url)
 		await model.setListKind(.playlist)
 		await model.setListKind(.album)
-		#expect(model.status == "Found \"Debut\". The album details did not load, see log")
+		#expect(model.status == "Found \"Debut\". Some details did not load, see log")
 		fake.opens_pages = true
 		await model.setListKind(.album)
 		#expect(fake.looked_up == ["One", "One", "One"])
 		#expect(model.track.genre == "Alternative")
 		#expect(model.status == "Found \"Debut\"")
+	}
+
+	@Test func albumRetryKeepsTypedDetails() async {
+		fake.list_id = album_id
+		fake.opens_pages = false
+		await lookUp(album_url)
+		model.track.album = "Mine"
+		model.track.genre = "Jazz"
+		await model.setListKind(.album)
+		fake.opens_pages = true
+		await model.setListKind(.album)
+		#expect([model.track.album, model.track.genre, model.track.album_artist, model.track.year] == ["Mine", "Jazz", "Editors", "2007"])
+	}
+
+	@Test func albumSwitchRetriesFailedAppleSearch() async {
+		fake.list_id = album_id
+		apple.search_fails = true
+		await lookUp(album_url)
+		#expect(model.track.apple_album == nil)
+		#expect(model.status == "Found \"Debut\", 3 songs. Some details did not load, see log")
+		apple.search_fails = false
+		await model.setListKind(.album)
+		#expect(model.track.apple_album?.name == "Debut")
+		#expect(model.track.genre == "Alternative")
+		#expect(model.status == "Found \"Debut\"")
+	}
+
+	@Test func albumSwitchRetriesFailedTrackNumbers() async {
+		fake.list_id = album_id
+		apple.fails = true
+		let album = edition("Debut", id: 7)
+		let model = Model(
+			genres: GenreList(defaults: nil),
+			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
+			find_match: { _, artist in AppleMatch(artist: artist, genre: nil, albums: [album]) },
+			find_tracks: { [apple] in try apple.find($0) }
+		)
+		model.url = album_url
+		await model.lookUp()
+		#expect(model.status.hasSuffix("Some details did not load, see log"))
+		apple.fails = false
+		await model.setListKind(.album)
+		#expect(model.list?.has_places == true)
+	}
+
+	@Test func lookUpSaysWhenAppleFails() async {
+		apple.search_fails = true
+		await lookUp("https://a.example/One")
+		#expect(model.status == "Found \"Editors - One (feat. Guest)\". Some details did not load, see log")
+	}
+
+	@Test func singleSongSaysWhenItsCoverFails() async {
+		await lookUp("https://a.example/One")
+		apple.failing_covers = 1
+		await download()
+		#expect(model.status == "Saved Editors - One (feat. Guest).mp3, no album cover")
+		await download()
+		#expect(model.status.hasSuffix(".mp3"))
+	}
+
+	@Test func stopStaysAfterTheWaitForApple() async {
+		let model = Model(
+			genres: GenreList(defaults: nil),
+			limit: AppleLimit(SearchLimit(count: 1, window: .milliseconds(200))),
+			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
+			find_match: { _, _ in nil }
+		)
+		var could_stop: [Bool] = []
+		fake.onDownload = { could_stop.append(model.can_stop) }
+		model.url = playlist_url
+		await model.lookUp()
+		await model.download(to: folder, format: .mp3, remove_non_music: false)
+		#expect(could_stop == [true, true, true])
 	}
 
 	@Test func albumFolderUsesTheAlbumArtist() async throws {

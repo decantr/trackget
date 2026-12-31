@@ -86,6 +86,19 @@ struct Track {
 		year = choice?.year ?? year
 	}
 
+	mutating func keepEdits(of old: Track, since found: Track) {
+		if !trimmed(old.album).isEmpty, old.album != found.album || old.apple_album != found.apple_album {
+			apple_album = old.apple_album
+			album = old.album
+			cover_album = old.cover_album
+			track_number = old.track_number
+			disc_number = old.disc_number
+		}
+		for field in [\Track.album_artist, \.year, \.genre] where !trimmed(old[keyPath: field]).isEmpty && old[keyPath: field] != found[keyPath: field] {
+			self[keyPath: field] = old[keyPath: field]
+		}
+	}
+
 	func tags(ext: String) -> [(String, String)] {
 		[
 			("title", title),
