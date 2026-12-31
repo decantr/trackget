@@ -16,9 +16,13 @@ struct ContentView: View {
 	init() {
 		let genres = GenreList()
 		let lock = WriteLock()
-		let model = Model(genres: genres)
+		let model = Model(genres: genres, lock: lock)
 		let editor = Editor(genres: genres, lock: lock)
 		let library = Library(genres: genres, lock: lock)
+		model.file_changed = { [weak editor, weak library] old_file, new_file in
+			await editor?.followFile(old_file, to: new_file)
+			await library?.fileChanged(old_file, to: new_file)
+		}
 		library.file_changed = { [weak model, weak editor] old_file, new_file in
 			model?.followFile(old_file, to: new_file)
 			await editor?.followFile(old_file, to: new_file)

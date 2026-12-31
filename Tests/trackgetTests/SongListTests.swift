@@ -209,6 +209,7 @@ private final class FakeApple {
 private final class FakeYtDlp {
 	var titles = ["One", "Two", "Three"]
 	var list_id = "PLabc"
+	var site_album = "Debut"
 	var refusals: [String: Int] = [:]
 	var broken: Set<String> = []
 	var opens_pages = true
@@ -227,7 +228,7 @@ private final class FakeYtDlp {
 			}
 			return 0
 		}
-		let fields = ["[track] \(title)", "[artists] [\"Editors\", \"Guest\"]", "[video_title] \(title)", "[uploader] EDITORS", "[album] Debut", "[genre] Rock", "[year] 2007", "[chapters] NA"]
+		let fields = ["[track] \(title)", "[artists] [\"Editors\", \"Guest\"]", "[video_title] \(title)", "[uploader] EDITORS", "[album] \(site_album)", "[genre] Rock", "[year] 2007", "[chapters] NA"]
 		if arguments.contains("--skip-download") {
 			looked_up.append(title)
 			if opens_pages {
@@ -259,18 +260,23 @@ private final class FakeYtDlp {
 struct ListDownloadTests {
 	private let fake = FakeYtDlp()
 	private let apple = FakeApple()
+	private let lock = WriteLock()
 	private let model: Model
 	private let folder: URL
 
-	init() throws {
+	init() async throws {
 		folder = try makeFolder()
+		let picture = folder.appendingPathComponent("green.jpg")
+		try await runFfmpeg(["-f", "lavfi", "-i", "color=green:s=80x80", "-frames:v", "1", "-update", "1", picture.path])
 		let album = AppleAlbum(name: "Debut", artist: "Editors", release_date: "2007", track_number: "7/9", disc_count: 1, disc_number: "1/1")
 		model = Model(
 			genres: GenreList(defaults: nil),
+			lock: lock,
 			retry_waits: [.zero, .zero],
 			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
 			find_match: { _, artist in AppleMatch(artist: artist, genre: "Alternative", albums: [album]) },
-			find_tracks: { [apple] in try apple.find($0) }
+			find_tracks: { [apple] in try apple.find($0) },
+			fetch_cover: { _ in try Data(contentsOf: picture) }
 		)
 		fake.model = model
 	}
@@ -390,6 +396,98 @@ struct ListDownloadTests {
 		let tags = try await readAudioInfo(folder.appendingPathComponent("Editors - One (feat. Guest).mp3")).tags
 		#expect(["album", "track"].map { tags[$0] } == ["Debut", "7/9"])
 		#expect(model.list?.songs.map(\.album) == ["Debut", "Debut", "Debut"])
+	}
+
+	private func savedPlaylist() async throws -> (ListSong, URL) {
+		fake.titles = ["One"]
+		await lookUp(playlist_url)
+		await download()
+		let song = try #require(model.list?.songs.first)
+		return (song, try #require(song.saved?.file))
+	}
+
+	private var live_album: AppleAlbum {
+		AppleAlbum(name: "Live", artist: "Band", release_date: "2011", track_number: "4/8", disc_count: 2, disc_number: "2/2", cover_url: folder)
+	}
+
+	@Test func changesTheAlbumOfSavedSong() async throws {
+		let (song, file) = try await savedPlaylist()
+		#expect(song.saved?.album_choices.map(\.name) == ["Debut"])
+		#expect(song.saved?.apple_album?.name == "Debut")
+		var changed: [URL] = []
+		model.file_changed = { old_file, new_file in changed += [old_file, new_file] }
+
+		await model.useAlbum(live_album, for: song.id)
+		var info = try await readAudioInfo(file)
+		let keys = ["title", "artist", "genre", "album", "album_artist", "date", "track", "disc"]
+		#expect(keys.map { info.tags[$0] } == ["One (feat. Guest)", "Editors", "Alternative", "Live", "Band", "2011", "4/8", "2/2"])
+		#expect(info.cover_size == CGSize(width: 80, height: 80))
+		#expect(model.list?.songs[0].album == "Live")
+		#expect(model.list?.songs[0].saved?.apple_album == live_album)
+		#expect(changed == [file, file])
+		#expect(!lock.is_held && !model.busy)
+
+		await model.useAlbum(nil, for: song.id)
+		info = try await readAudioInfo(file)
+		#expect(keys.map { info.tags[$0] } == ["One (feat. Guest)", "Editors", "Alternative", nil, nil, "2011", nil, nil])
+		#expect(info.has_cover)
+		#expect(model.list?.songs[0].needs_album_choice == true)
+	}
+
+	@Test func changesNoAlbumWhileAnotherTabWrites() async throws {
+		let (song, file) = try await savedPlaylist()
+		lock.is_held = true
+		await model.useAlbum(live_album, for: song.id)
+		#expect(try await readAudioInfo(file).tags["album"] == "Debut")
+		#expect(lock.is_held)
+	}
+
+	@Test func changesNoAlbumDuringAnotherTask() async throws {
+		let (song, file) = try await savedPlaylist()
+		model.busy = true
+		await model.useAlbum(live_album, for: song.id)
+		#expect(try await readAudioInfo(file).tags["album"] == "Debut")
+	}
+
+	@Test func holdsTheLockDuringTheChange() async throws {
+		let (song, _) = try await savedPlaylist()
+		var was_held = false
+		model.file_changed = { [lock] _, _ in was_held = lock.is_held }
+		await model.useAlbum(live_album, for: song.id)
+		#expect(was_held)
+	}
+
+	@Test func failedChangeKeepsTheOldAlbum() async throws {
+		let (song, file) = try await savedPlaylist()
+		try FileManager.default.removeItem(at: file)
+		await model.useAlbum(live_album, for: song.id)
+		#expect(model.list?.songs[0].album == "Debut")
+		#expect(model.list?.songs[0].state == .saved)
+		#expect(!lock.is_held && !model.busy)
+	}
+
+	@Test func followsConvertedSongOfTheList() async throws {
+		let (_, file) = try await savedPlaylist()
+		let new_file = folder.appendingPathComponent("new.m4a")
+		model.followFile(folder.appendingPathComponent("other.mp3"), to: new_file)
+		#expect(model.list?.songs[0].saved?.file == file)
+		model.followFile(file, to: new_file)
+		#expect(model.list?.songs[0].saved?.file == new_file)
+	}
+
+	@Test func countsSongsThatNeedAnAlbum() async {
+		let album = AppleAlbum(name: "Hits", artist: "Various", release_date: "2011", track_number: "1", disc_count: 1, is_same_recording: false)
+		fake.site_album = "NA"
+		let model = Model(
+			genres: GenreList(defaults: nil),
+			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
+			find_match: { title, artist in AppleMatch(artist: artist, genre: nil, albums: title.hasPrefix("One") ? [album] : []) }
+		)
+		model.url = playlist_url
+		await model.lookUp()
+		await model.download(to: folder, format: .mp3, remove_non_music: false)
+		#expect(model.list?.songs.map(\.needs_album_choice) == [true, false, false])
+		#expect(model.status == "Saved 3 of 3 songs, choose an album for 1")
 	}
 
 	@Test func retriesRefusedSongAndContinuesAfterFailure() async throws {

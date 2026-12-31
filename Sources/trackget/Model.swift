@@ -63,35 +63,49 @@ final class Model {
 	var app_update: AppRelease?
 	var update_declined = false
 	let genres: GenreList
+	private let lock: WriteLock
+	@ObservationIgnored var file_changed: (URL, URL) async -> Void = { _, _ in }
 	@ObservationIgnored private var stop_requested = false
 	@ObservationIgnored private var limit: SearchLimit
 	@ObservationIgnored private let retry_waits: [Duration]
 	@ObservationIgnored private let run_ytdlp: RunYtDlp
 	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
 	@ObservationIgnored private let find_tracks: (Int) async throws -> [AppleSong]
+	@ObservationIgnored private let fetch_cover: (URL) async throws -> Data
 	@ObservationIgnored private var known_tracks: [Int: [AppleSong]] = [:]
 
 	init(
 		genres: GenreList,
+		lock: WriteLock = WriteLock(),
 		limit: SearchLimit = SearchLimit(count: 18, window: .seconds(60)),
 		retry_waits: [Duration] = [.seconds(2), .seconds(5), .seconds(10)],
 		run_ytdlp: @escaping RunYtDlp = { try await runProcess(Tools.path("yt-dlp"), $0, onLine: $1) },
 		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
-		find_tracks: @escaping (Int) async throws -> [AppleSong] = appleAlbumTracks
+		find_tracks: @escaping (Int) async throws -> [AppleSong] = appleAlbumTracks,
+		fetch_cover: @escaping (URL) async throws -> Data = fetchData
 	) {
 		self.genres = genres
+		self.lock = lock
 		self.limit = limit
 		self.retry_waits = retry_waits
 		self.run_ytdlp = run_ytdlp
 		self.find_match = find_match
 		self.find_tracks = find_tracks
+		self.fetch_cover = fetch_cover
 	}
 
 	func followFile(_ old_file: URL, to new_file: URL) {
 		if let saved_file, isSameFile(saved_file, old_file) {
 			self.saved_file = new_file
 		}
+		for index in list?.songs.indices ?? 0..<0 {
+			if let file = list?.songs[index].saved?.file, isSameFile(file, old_file) {
+				list?.songs[index].saved?.file = new_file
+			}
+		}
 	}
+
+	var can_change_files: Bool { !busy && !lock.is_held }
 
 	var update_available: Bool {
 		guard let latest_version, !installed_version.isEmpty else {
@@ -498,7 +512,10 @@ final class Model {
 				setState(.failed(error is DownloadRefused ? "Refused (403)" : error.localizedDescription), of: song.id)
 			}
 		}
-		status = "Saved \(saved) of \(waiting.count) songs" + (stop_requested ? ", stopped" : "")
+		let undecided = list?.kind == .playlist ? list?.songs.count(where: \.needs_album_choice) ?? 0 : 0
+		status = "Saved \(saved) of \(waiting.count) songs"
+			+ (stop_requested ? ", stopped" : "")
+			+ (undecided > 0 ? ", choose an album for \(undecided)" : "")
 	}
 
 	private func saveSong(_ song: ListSong, to folder: URL, format: AudioFormat, remove_non_music: Bool) async throws {
@@ -527,6 +544,31 @@ final class Model {
 		self.list?.songs[index].title = song_track.title
 		self.list?.songs[index].artist = song_track.artist
 		self.list?.songs[index].album = song_track.album
+		self.list?.songs[index].saved = saved_file.map {
+			SavedSong(file: $0, album_choices: song_track.album_choices, apple_album: song_track.apple_album)
+		}
+	}
+
+	func useAlbum(_ choice: AppleAlbum?, for id: ListSong.ID) async {
+		guard can_change_files, let song = list?.songs.first(where: { $0.id == id }), let file = song.saved?.file else {
+			return
+		}
+		lock.is_held = true
+		defer { lock.is_held = false }
+		await work("Changing the album of \(song.title)") {
+			var cover: URL?
+			if let cover_url = choice?.cover_url {
+				cover = try await coverFile(self.fetch_cover(cover_url))
+			}
+			defer { cover.map { try? FileManager.default.removeItem(at: $0) } }
+			try await setTags(albumTags(choice, title: song.title), cover: cover, of: file)
+			if let index = self.list?.songs.firstIndex(where: { $0.id == id }) {
+				self.list?.songs[index].album = choice?.name ?? ""
+				self.list?.songs[index].saved?.apple_album = choice
+			}
+			self.status = choice.map { "The album of \"\(song.title)\" is now \"\($0.name)\"" } ?? "Removed the album of \"\(song.title)\""
+			await self.file_changed(file, file)
+		}
 	}
 
 	private func setState(_ state: SongState, of id: ListSong.ID) {
@@ -565,7 +607,7 @@ final class Model {
 		}
 		do {
 			let file = folder.appendingPathComponent("apple-cover.jpg")
-			try await fetchData(cover_url).write(to: file)
+			try await fetch_cover(cover_url).write(to: file)
 			return file
 		} catch {
 			appendLog("!! Kept the video thumbnail, because the album cover failed: \(error.localizedDescription)")

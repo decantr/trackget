@@ -37,7 +37,9 @@ struct SongListView: View {
 		if !list.songs.isEmpty {
 			Section {
 				ForEach(Array(list.songs.enumerated()), id: \.element.id) { index, song in
-					SongRow(song: song, number: list.numberLabel(at: index), kind: list.kind, update: update)
+					SongRow(song: song, number: list.numberLabel(at: index), kind: list.kind, can_choose: model.can_change_files, update: update) { album in
+						Task { await model.useAlbum(album, for: song.id) }
+					}
 						.equatable()
 				}
 			} footer: {
@@ -84,35 +86,51 @@ private struct SongRow: View, Equatable {
 	let song: ListSong
 	let number: String
 	let kind: ListKind
+	let can_choose: Bool
 	let update: (ListSong) -> Void
+	let chooseAlbum: (AppleAlbum?) -> Void
 
 	nonisolated static func == (one: SongRow, other: SongRow) -> Bool {
-		one.song == other.song && one.number == other.number && one.kind == other.kind
+		one.song == other.song && one.number == other.number && one.kind == other.kind && one.can_choose == other.can_choose
 	}
 
 	var body: some View {
 		HStack {
-			Toggle("Include \(song.title)", isOn: binding(\.include))
-				.toggleStyle(.checkbox)
-				.labelsHidden()
-			if kind == .album {
-				Text(number)
-					.monospacedDigit()
-					.foregroundStyle(.secondary)
-					.frame(width: 34, alignment: .trailing)
-					.help(number == "–" ? "Apple's album does not have this song, so it gets no track number" : "")
+			Group {
+				Toggle("Include \(song.title)", isOn: binding(\.include))
+					.toggleStyle(.checkbox)
+					.labelsHidden()
+				fields
 			}
-			TextField("Title", text: binding(\.title), prompt: Text("Title"))
-				.labelsHidden()
-				.multilineTextAlignment(.leading)
-			TextField("Artist", text: binding(\.artist), prompt: Text("Artist"))
-				.labelsHidden()
-				.multilineTextAlignment(.leading)
-				.frame(width: 130)
-			SongStateLabel(song: song, kind: kind)
-				.frame(width: 130, alignment: .trailing)
+			.disabled(song.state == .saved)
+			Group {
+				if kind == .playlist, song.state == .saved, let saved = song.saved, !saved.album_choices.isEmpty {
+					SongAlbumPicker(song: song, saved: saved, choose: chooseAlbum)
+						.disabled(!can_choose)
+				} else {
+					SongStateLabel(song: song, kind: kind)
+				}
+			}
+			.frame(width: 130, alignment: .trailing)
 		}
-		.disabled(song.state == .saved)
+	}
+
+	@ViewBuilder
+	private var fields: some View {
+		if kind == .album {
+			Text(number)
+				.monospacedDigit()
+				.foregroundStyle(.secondary)
+				.frame(width: 34, alignment: .trailing)
+				.help(number == "–" ? "Apple's album does not have this song, so it gets no track number" : "")
+		}
+		TextField("Title", text: binding(\.title), prompt: Text("Title"))
+			.labelsHidden()
+			.multilineTextAlignment(.leading)
+		TextField("Artist", text: binding(\.artist), prompt: Text("Artist"))
+			.labelsHidden()
+			.multilineTextAlignment(.leading)
+			.frame(width: 130)
 	}
 
 	private func binding<Value>(_ key: WritableKeyPath<ListSong, Value>) -> Binding<Value> {
@@ -122,6 +140,37 @@ private struct SongRow: View, Equatable {
 			var changed = song
 			changed[keyPath: key] = value
 			update(changed)
+		}
+	}
+}
+
+private struct SongAlbumPicker: View {
+	let song: ListSong
+	let saved: SavedSong
+	let choose: (AppleAlbum?) -> Void
+	@State private var show_choices = false
+
+	var body: some View {
+		Button { show_choices = true } label: {
+			HStack(spacing: 4) {
+				if !song.album.isEmpty {
+					Image(systemName: "checkmark")
+				}
+				Text(song.album.isEmpty ? "Choose album…" : song.album)
+					.lineLimit(1)
+				Image(systemName: "chevron.up.chevron.down")
+					.foregroundStyle(.secondary)
+			}
+			.foregroundStyle(song.album.isEmpty ? .orange : .green)
+			.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+		.help(song.album.isEmpty ? "Saved without an album. Choose one to add it to the file" : "\(song.album). Choose another album to change the file")
+		.popover(isPresented: $show_choices, arrowEdge: .trailing) {
+			AlbumChoices(albums: saved.album_choices, chosen: saved.apple_album) { album in
+				show_choices = false
+				choose(album)
+			}
 		}
 	}
 }
@@ -161,7 +210,7 @@ private struct SongStateLabel: View {
 			if kind == .playlist && song.album.isEmpty {
 				Label("No album", systemImage: "checkmark")
 					.foregroundStyle(.orange)
-					.help("Saved. Find the album in the Library tab")
+					.help("Saved. Apple does not know this song, but you can type an album in the Edit tab")
 			} else {
 				Label(kind == .playlist ? song.album : "Saved", systemImage: "checkmark")
 					.foregroundStyle(.green)

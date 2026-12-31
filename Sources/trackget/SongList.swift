@@ -34,6 +34,12 @@ struct ListEntry: Decodable, Equatable {
 	}
 }
 
+struct SavedSong: Equatable {
+	var file: URL
+	var album_choices: [AppleAlbum]
+	var apple_album: AppleAlbum?
+}
+
 struct ListSong: Identifiable, Equatable {
 	let id = UUID()
 	let entry: ListEntry
@@ -42,6 +48,7 @@ struct ListSong: Identifiable, Equatable {
 	var artist: String
 	var album = ""
 	var place: AlbumPlace?
+	var saved: SavedSong?
 	var state = SongState.waiting
 	private var found: TrackGuess
 
@@ -55,6 +62,7 @@ struct ListSong: Identifiable, Equatable {
 
 	var is_edited: Bool { trimmed(title) != found.title || trimmed(artist) != found.artist }
 	var is_complete: Bool { !trimmed(title).isEmpty && !trimmed(artist).isEmpty }
+	var needs_album_choice: Bool { album.isEmpty && saved?.album_choices.isEmpty == false }
 
 	mutating func use(_ guess: TrackGuess) {
 		found = guess
@@ -136,6 +144,19 @@ struct SongList {
 		track.chapter_count = 0
 		return track
 	}
+}
+
+func albumTags(_ album: AppleAlbum?, title: String) -> [String: String] {
+	var tags = [
+		"album": album?.name ?? "",
+		"album_artist": album?.artist ?? "",
+		"track": album?.track(ofPart: title) ?? "",
+		"disc": album?.disc_number ?? "",
+	]
+	if let year = album?.year, !year.isEmpty {
+		tags["date"] = year
+	}
+	return tags
 }
 
 func isAlbumID(_ id: String) -> Bool {
