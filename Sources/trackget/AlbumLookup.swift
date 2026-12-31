@@ -111,7 +111,11 @@ func albumPlaces(of titles: [String], in tracks: [AppleSong], album: String) -> 
 	match(by: { matchKey(withoutCredits($0)) }, isSame: ==)
 	match(by: { ([matchKey(withoutVersionNotes($0))] + recordingWords("\($0) \(album)").sorted()).joined(separator: " ") }, isSame: ==)
 	// One site can list "Lovers in Japan / Reign of Love" under its first song only
-	match(by: { (songs: songKeys($0), words: recordingWords("\($0) \(album)")) }, isSame: { !$0.songs.isDisjoint(with: $1.songs) && $0.words == $1.words })
+	func splitKeys(_ title: String) -> (first: String, all: Set<String>, words: Set<String>) {
+		(matchKey(splitTitle(withoutVersionNotes(title)).first ?? ""), songKeys(title), recordingWords("\(title) \(album)"))
+	}
+	match(by: splitKeys, isSame: { track, title in track.all.contains(title.first) && track.words == title.words })
+	match(by: splitKeys, isSame: { track, title in !track.all.isDisjoint(with: title.all) && track.words == title.words })
 	guard !titles.isEmpty, found.count(where: { $0 != nil }) * 2 >= titles.count else {
 		return nil
 	}

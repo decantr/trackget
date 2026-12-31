@@ -401,7 +401,9 @@ final class Model {
 		fillAlbumNames()
 		await work("Finding track numbers") {
 			await self.findPlaces()
-			self.status = self.list?.has_places == true ? "Track numbers from \"\(self.track.album)\"" : "Track numbers follow the list"
+			self.list?.has_details = !self.search_failed
+			self.status = (self.list?.has_places == true ? "Track numbers from \"\(self.track.album)\"" : "Track numbers follow the list")
+				+ self.missing_details
 		}
 	}
 
@@ -520,6 +522,7 @@ final class Model {
 		do {
 			return try await originalAlbum(from: track.albums, videoTitle: video_title, title: track.guess.title, artist: track.guess.artist)
 		} catch {
+			search_failed = true
 			appendLog("!! Album search failed: \(error.localizedDescription)")
 			return nil
 		}
@@ -599,6 +602,7 @@ final class Model {
 			+ (stop_requested ? ", stopped" : "")
 			+ (undecided > 0 ? ", choose an album for \(undecided)" : "")
 			+ (failed_covers > 0 ? ", no album cover for \(failed_covers)" : "")
+			+ (search_failed && !stop_requested ? ". Some details did not load, see log" : "")
 	}
 
 	private func saveSong(_ song: ListSong, album_cover: inout URL?, to folder: URL, format: AudioFormat, remove_non_music: Bool) async throws {

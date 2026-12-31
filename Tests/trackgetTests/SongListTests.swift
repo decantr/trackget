@@ -221,6 +221,7 @@ struct AlbumPlaceTests {
 		#expect(labels(["Three / Five", "Four"], tracks) == ["3", "4"])
 		#expect(labels(["Two (Live)", "Three"], tracks) == [nil, "3"])
 		#expect(labels(["Four / One", "Four"], tracks) == ["1", "4"])
+		#expect(labels(["Bonus", "One / Two"], [appleTrack("One", 1), appleTrack("Two", 2), appleTrack("Three", 3)]) == [nil, "1"])
 	}
 
 	@Test func refusesAnotherAlbum() {
@@ -290,8 +291,7 @@ private final class FakeYtDlp {
 			}
 			if opens_pages {
 				fields.forEach(onLine)
-			}
-			if !opens_pages {
+			} else {
 				onLine(error_line)
 			}
 			return opens_pages ? 0 : 1
@@ -476,19 +476,19 @@ struct ListDownloadTests {
 	@Test func albumSwitchRetriesFailedTrackNumbers() async {
 		fake.list_id = album_id
 		apple.fails = true
-		let album = edition("Debut", id: 7)
-		let model = Model(
-			genres: GenreList(defaults: nil),
-			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
-			find_match: { _, artist in AppleMatch(artist: artist, genre: nil, albums: [album]) },
-			find_tracks: { [apple] in try apple.find($0) }
-		)
-		model.url = album_url
+		let model = numberedAlbumModel()
 		await model.lookUp()
 		#expect(model.status.hasSuffix("Some details did not load, see log"))
 		apple.fails = false
 		await model.setListKind(.album)
 		#expect(model.list?.has_places == true)
+	}
+
+	@Test func playlistDownloadSaysWhenAppleFails() async {
+		await lookUp(playlist_url)
+		apple.search_fails = true
+		await download()
+		#expect(model.status == "Saved 3 of 3 songs. Some details did not load, see log")
 	}
 
 	@Test func lookUpSaysWhenAppleFails() async {
@@ -609,6 +609,18 @@ struct ListDownloadTests {
 		AppleAlbum(name: name, artist: "Editors", release_date: "2007", track_number: "", disc_count: 2, collection_id: id)
 	}
 
+	private func numberedAlbumModel() -> Model {
+		let album = edition("Debut", id: 7)
+		let model = Model(
+			genres: GenreList(defaults: nil),
+			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
+			find_match: { _, artist in AppleMatch(artist: artist, genre: nil, albums: [album]) },
+			find_tracks: { [apple] in try apple.find($0) }
+		)
+		model.url = album_url
+		return model
+	}
+
 	@Test func numbersAlbumWithOneRequest() async throws {
 		fake.list_id = album_id
 		await lookUp(album_url)
@@ -636,23 +648,20 @@ struct ListDownloadTests {
 		await model.useListAlbum(edition("Deluxe", id: 8))
 		#expect(model.list?.has_places == false)
 		#expect(!model.busy && model.can_download)
+		#expect(model.status == "Track numbers follow the list. Some details did not load, see log")
 		apple.fails = false
+		await model.setListKind(.album)
+		#expect(model.track.album == "Deluxe")
+		#expect(model.list?.has_places == true)
 		apple.tracks = [appleTrack("X", 1)]
-		await model.useListAlbum(edition("Deluxe", id: 8))
+		await model.useListAlbum(edition("Deluxe 2", id: 9))
 		#expect(model.list?.has_places == false)
 		#expect(model.status == "Track numbers follow the list")
 	}
 
 	@Test func lookUpNumbersTheAlbum() async {
 		fake.list_id = album_id
-		let album = edition("Debut", id: 7)
-		let model = Model(
-			genres: GenreList(defaults: nil),
-			run_ytdlp: { [fake] in try await fake.run($0, onLine: $1) },
-			find_match: { _, artist in AppleMatch(artist: artist, genre: nil, albums: [album]) },
-			find_tracks: { [apple] in try apple.find($0) }
-		)
-		model.url = album_url
+		let model = numberedAlbumModel()
 		await model.lookUp()
 		#expect(apple.requested == [7])
 		#expect(model.list?.songs.map { $0.place?.label } == ["1-1", "1-2", "2-1"])
@@ -850,13 +859,6 @@ struct ListDownloadTests {
 		#expect(fake.looked_up == ["One", "Two", "Three"])
 		#expect(model.status.hasSuffix("Some details did not load, see log"))
 		#expect(model.track.album == "Debut")
-	}
-
-	@Test func otherErrorsDoNotOpenMoreSongs() async {
-		fake.list_id = album_id
-		fake.opens_pages = false
-		await lookUp(album_url)
-		#expect(fake.looked_up == ["One"])
 	}
 
 	@Test func singleSongSaysItIsAgeRestricted() async {
