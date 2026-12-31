@@ -50,42 +50,40 @@ struct PartTests {
 		#expect(partTracks(parts + [(true, "Smokin'")], of: "Foreplay / Long Time", track: "3/8") == ["1/3", "2/3", "3/3"])
 	}
 
-	@MainActor
 	@Test func writesTrackAndDiscOfMedleyParts() {
-		let model = Model(genres: GenreList(defaults: nil))
-		model.title = "Foreplay / Long Time"
-		model.track_number = "3/8"
-		model.disc_number = "1/1"
-		model.setSplit(true)
-		#expect(model.part_tracks == ["3/8", "3/8"])
+		var track = Track()
+		track.title = "Foreplay / Long Time"
+		track.track_number = "3/8"
+		track.disc_number = "1/1"
+		track.setSplit(true)
+		#expect(track.part_tracks == ["3/8", "3/8"])
 		func tags(_ key: String) -> String? {
-			model.partTags(model.parts[1], track: "3/8", ext: "mp3").first { $0.0 == key }?.1
+			track.partTags(track.parts[1], track: "3/8", ext: "mp3").first { $0.0 == key }?.1
 		}
 		#expect(tags("track") == "3/8")
 		#expect(tags("disc") == "1/1")
-		model.parts[1].title = "Smokin'"
-		model.parts[1].track = "7"
+		track.parts[1].title = "Smokin'"
+		track.parts[1].track = "7"
 		#expect(tags("track") == "7")
 		#expect(tags("disc") == "")
 	}
 
-	@MainActor
 	@Test func numbersPartsThatAreSeparateTracks() {
-		let model = Model(genres: GenreList(defaults: nil))
-		model.title = "Rock You / Champions"
-		model.setSplit(true)
-		model.useAlbum(AppleAlbum(name: "A", artist: "A", release_date: "1977", track_number: "", disc_count: 1, part_tracks: ["rockyou": "1/11"]))
-		#expect(model.part_tracks == ["1/11", ""])
-		model.track_number = "5"
-		#expect(model.part_tracks == ["5", "5"])
+		var track = Track()
+		track.title = "Rock You / Champions"
+		track.setSplit(true)
+		track.useAlbum(AppleAlbum(name: "A", artist: "A", release_date: "1977", track_number: "", disc_count: 1, part_tracks: ["rockyou": "1/11"]))
+		#expect(track.part_tracks == ["1/11", ""])
+		track.track_number = "5"
+		#expect(track.part_tracks == ["5", "5"])
 
-		model.useAlbum(AppleAlbum(name: "Live", artist: "A", release_date: "1979", track_number: "", disc_count: 1))
-		#expect(model.part_tracks == ["", ""])
-		model.useAlbum(nil)
-		#expect(model.part_tracks == ["1/2", "2/2"])
-		model.useAlbum(AppleAlbum(name: "Live", artist: "A", release_date: "1979", track_number: "", disc_count: 1))
-		model.title = "Full Album"
-		#expect(model.part_tracks == ["1/2", "2/2"])
+		track.useAlbum(AppleAlbum(name: "Live", artist: "A", release_date: "1979", track_number: "", disc_count: 1))
+		#expect(track.part_tracks == ["", ""])
+		track.useAlbum(nil)
+		#expect(track.part_tracks == ["1/2", "2/2"])
+		track.useAlbum(AppleAlbum(name: "Live", artist: "A", release_date: "1979", track_number: "", disc_count: 1))
+		track.title = "Full Album"
+		#expect(track.part_tracks == ["1/2", "2/2"])
 	}
 
 	@Test func guessesPartFromNumberedChapter() {

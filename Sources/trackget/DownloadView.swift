@@ -27,23 +27,23 @@ struct DownloadView: View {
 				}
 
 				Section {
-					TextField("Title", text: $model.title)
-					TextField("Artist", text: $model.artist)
-					GenreField(genre: $model.genre, genres: model.genres)
-					if !model.album_choices.isEmpty {
-						AlbumPicker(name: model.album, cover: model.cover_url, albums: model.album_choices, chosen: model.apple_album) { model.useAlbum($0) }
+					TextField("Title", text: $model.track.title)
+					TextField("Artist", text: $model.track.artist)
+					GenreField(genre: $model.track.genre, genres: model.genres)
+					if !model.track.album_choices.isEmpty {
+						AlbumPicker(name: model.track.album, cover: model.track.cover_url, albums: model.track.album_choices, chosen: model.track.apple_album) { model.track.useAlbum($0) }
 					}
 					ClickableDisclosure(title: "More details", is_expanded: $show_more) {
-						TextField("Album", text: $model.album)
-						TextField("All artists", text: $model.artists, prompt: Text("Artist; Featured artist"))
-						TextField("Album artist", text: $model.album_artist)
-						TextField("Year", text: $model.year)
-						TextField("Track number", text: $model.track_number)
-						TextField("Disc number", text: $model.disc_number)
+						TextField("Album", text: $model.track.album)
+						TextField("All artists", text: $model.track.artists, prompt: Text("Artist; Featured artist"))
+						TextField("Album artist", text: $model.track.album_artist)
+						TextField("Year", text: $model.track.year)
+						TextField("Track number", text: $model.track.track_number)
+						TextField("Disc number", text: $model.track.disc_number)
 					}
 				}
 
-				if !model.title.isEmpty || !model.parts.isEmpty {
+				if !model.track.title.isEmpty || !model.track.parts.isEmpty {
 					partsSection
 				}
 
@@ -95,12 +95,12 @@ struct DownloadView: View {
 	private var partsSection: some View {
 		Section {
 			Toggle(
-				model.chapter_count > 1 ? "Split into \(model.chapter_count) tracks by chapter" : "Split into tracks",
-				isOn: Binding(get: { model.split_parts }, set: { model.setSplit($0) })
+				model.track.chapter_count > 1 ? "Split into \(model.track.chapter_count) tracks by chapter" : "Split into tracks",
+				isOn: Binding(get: { model.track.split_parts }, set: { model.track.setSplit($0) })
 			)
-			if model.split_parts {
-				ForEach($model.parts) { $part in
-					let index = model.parts.firstIndex { $0.id == part.id } ?? 0
+			if model.track.split_parts {
+				ForEach($model.track.parts) { $part in
+					let index = model.track.parts.firstIndex { $0.id == part.id } ?? 0
 					HStack {
 						Toggle("Include", isOn: $part.include)
 							.labelsHidden()
@@ -109,7 +109,7 @@ struct DownloadView: View {
 							.monospacedDigit()
 							.frame(width: 64)
 							.foregroundStyle(part.start == nil ? .red : .primary)
-						TextField("Track", text: $part.track, prompt: Text(model.part_tracks[index]))
+						TextField("Track", text: $part.track, prompt: Text(model.track.part_tracks[index]))
 							.labelsHidden()
 							.monospacedDigit()
 							.frame(width: 44)
@@ -122,24 +122,24 @@ struct DownloadView: View {
 							.labelsHidden()
 							.disabled(!part.include)
 						Button("Remove part", systemImage: "minus.circle") {
-							model.removePart(part.id)
+							model.track.removePart(part.id)
 						}
 						.labelStyle(.iconOnly)
 						.buttonStyle(.borderless)
-						.disabled(model.parts.count <= 2)
+						.disabled(model.track.parts.count <= 2)
 					}
 				}
-				Button("Add part", systemImage: "plus.circle") { model.addPart() }
+				Button("Add part", systemImage: "plus.circle") { model.track.addPart() }
 					.buttonStyle(.borderless)
 			}
 		} footer: {
-			if model.split_parts {
+			if model.track.split_parts {
 				Text(
-					model.parts_valid
-						? "Album: \(model.parts_album) by \(model.parts_album_artist)"
+					model.track.parts_valid
+						? "Album: \(model.track.parts_album) by \(model.track.parts_album_artist)"
 						: "Start times must be m:ss, in order"
 				)
-				.foregroundStyle(model.parts_valid ? .secondary : Color.red)
+				.foregroundStyle(model.track.parts_valid ? .secondary : Color.red)
 			}
 		}
 	}
@@ -162,7 +162,7 @@ struct DownloadView: View {
 					.disabled(!can_edit)
 					.help("Trim or split this file in the Edit tab")
 			}
-			if model.can_download && trimmed(model.genre).isEmpty {
+			if model.can_download && trimmed(model.track.genre).isEmpty {
 				NoGenreWarning()
 			}
 			Button("Download") {

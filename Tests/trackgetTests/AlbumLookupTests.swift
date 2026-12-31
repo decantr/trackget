@@ -205,42 +205,42 @@ struct AlbumCoverTests {
 
 	@Test func dropsCoverWhenTheAlbumChanges() {
 		let model = Model(genres: GenreList(defaults: nil))
-		model.useAlbum(album("Rumours"))
-		#expect(model.cover_url == album("Rumours").cover_url)
-		model.album = "Rumours (Live)"
-		#expect(model.cover_url == nil)
+		model.track.useAlbum(album("Rumours"))
+		#expect(model.track.cover_url == album("Rumours").cover_url)
+		model.track.album = "Rumours (Live)"
+		#expect(model.track.cover_url == nil)
 	}
 
 	@Test func keepsCoverForTheAlbumNameOfTheSite() {
 		let model = Model(genres: GenreList(defaults: nil))
-		model.useAlbum(album("Rumours"), named: "Rumours (2004 Remaster)")
-		#expect(model.album == "Rumours (2004 Remaster)")
-		#expect(model.cover_url == album("Rumours").cover_url)
+		model.track.useAlbum(album("Rumours"), named: "Rumours (2004 Remaster)")
+		#expect(model.track.album == "Rumours (2004 Remaster)")
+		#expect(model.track.cover_url == album("Rumours").cover_url)
 
-		model.useAlbum(nil, named: "Tusk")
-		#expect(model.album == "Tusk")
-		#expect(model.cover_url == nil)
+		model.track.useAlbum(nil, named: "Tusk")
+		#expect(model.track.album == "Tusk")
+		#expect(model.track.cover_url == nil)
 	}
 
 	@Test func forgetsAlbumsForNewURL() {
 		let model = Model(genres: GenreList(defaults: nil))
-		model.album_choices = [album("Rumours")]
-		model.useAlbum(album("Rumours"))
+		model.track.album_choices = [album("Rumours")]
+		model.track.useAlbum(album("Rumours"))
 		model.saved_file = URL(fileURLWithPath: "/song.mp3")
 		model.url = "https://a.example"
-		#expect(model.album_choices.isEmpty)
-		#expect(model.apple_album == nil)
-		#expect([model.track_number, model.disc_number] == ["", ""])
+		#expect(model.track.album_choices.isEmpty)
+		#expect(model.track.apple_album == nil)
+		#expect([model.track.track_number, model.track.disc_number] == ["", ""])
 	}
 
 	@Test func fillsAndClearsAlbumDetails() {
 		let model = Model(genres: GenreList(defaults: nil))
-		model.year = "2016"
-		model.useAlbum(album("Rumours"))
-		#expect([model.album, model.album_artist, model.track_number, model.disc_number, model.year] == ["Rumours", "A", "1/9", "1/2", "1977"])
-		model.useAlbum(nil)
-		#expect([model.album, model.album_artist, model.track_number, model.disc_number, model.year] == ["", "", "", "", "1977"])
-		#expect(model.apple_album == nil)
+		model.track.year = "2016"
+		model.track.useAlbum(album("Rumours"))
+		#expect([model.track.album, model.track.album_artist, model.track.track_number, model.track.disc_number, model.track.year] == ["Rumours", "A", "1/9", "1/2", "1977"])
+		model.track.useAlbum(nil)
+		#expect([model.track.album, model.track.album_artist, model.track.track_number, model.track.disc_number, model.track.year] == ["", "", "", "", "1977"])
+		#expect(model.track.apple_album == nil)
 	}
 }
 
