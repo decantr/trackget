@@ -300,11 +300,10 @@ final class Library {
 	}
 
 	func fileChanged(_ old_file: URL, to new_file: URL) async {
-		if old_file == new_file {
-			await reload(new_file)
-		} else {
+		if old_file != new_file {
 			followFile(old_file, to: new_file)
 		}
+		await reload(new_file)
 	}
 
 	func reload(_ file: URL) async {

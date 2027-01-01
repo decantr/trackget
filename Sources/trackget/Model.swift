@@ -51,7 +51,13 @@ final class Model {
 		}
 	}
 	// For an album, this holds the details that all its songs share
-	var track = Track()
+	var track = Track() {
+		didSet {
+			if track.album != oldValue.album || track.parts_album_artist != oldValue.parts_album_artist {
+				checkSkippedAgain()
+			}
+		}
+	}
 	var list: SongList?
 	var lookup_stage: LookupStage?
 
@@ -70,6 +76,7 @@ final class Model {
 	let genres: GenreList
 	private let lock: WriteLock
 	@ObservationIgnored var file_changed: (URL, URL) async -> Void = { _, _ in }
+	@ObservationIgnored var file_replaced: (URL, URL) async -> Void = { _, _ in }
 	@ObservationIgnored private var stop_requested = false
 	@ObservationIgnored private var search_failed = false
 	@ObservationIgnored private var failed_covers = 0
@@ -336,6 +343,10 @@ final class Model {
 		return search_failed || is_album_incomplete ? ". Some details did not load, see log" : ""
 	}
 
+	func checkSkippedAgain() {
+		list?.checkSkippedAgain()
+	}
+
 	func setListKind(_ kind: ListKind) async {
 		list?.setKind(kind)
 		guard kind == .album else {
@@ -401,7 +412,6 @@ final class Model {
 
 	func useListAlbum(_ choice: AppleAlbum?) async {
 		track.useAlbum(choice)
-		list?.checkSkippedAgain()
 		fillAlbumNames()
 		await work("Finding track numbers") {
 			await self.findPlaces()
@@ -622,7 +632,9 @@ final class Model {
 		}
 		let target_folder = list.kind == .album ? albumFolder(in: folder, artist: track.parts_album_artist, album: track.album) : folder
 		let own_files = list.songs.compactMap(\.saved?.file)
-		if !list.replaces_files, existingSong(in: target_folder, artist: song.artist, title: song.title, ext: format.rawValue, besides: own_files) != nil {
+		let other_names = list.songs.filter { $0.id != song.id }.map { songFileName(artist: $0.artist, title: $0.title) }
+		let list_name = songFileName(artist: song.artist, title: song.title)
+		if !list.replaces_files, existingSong(in: target_folder, name: list_name, ext: format.rawValue, other_names: other_names, own_files: own_files) != nil {
 			return false
 		}
 		let temp_dir = makeTempFolder()
@@ -635,14 +647,21 @@ final class Model {
 		setState(.working("Tagging…"), of: song.id)
 		let named = song.is_edited ? TrackGuess(artist: trimmed(song.artist), title: trimmed(song.title)) : nil
 		let song_track: Track
+		var has_details = true
 		if list.kind == .album {
 			let guess = named ?? metadataTrack(audio.fields) ?? TrackGuess(artist: song.artist, title: song.title)
 			song_track = list.albumTrack(at: index, guess: guess, details: track)
+			has_details = list.has_details
 		} else {
+			let had_failed_search = search_failed
+			search_failed = false
 			song_track = await detailedTrack(audio.fields, named: named)
+			has_details = !search_failed
+			search_failed = search_failed || had_failed_search
 		}
 		// The song page can have other names than the list
-		let old_file = existingSong(in: target_folder, artist: song_track.artist, title: song_track.title, ext: audio.file.pathExtension, besides: own_files)
+		let name = songFileName(artist: song_track.artist, title: song_track.title)
+		let old_file = existingSong(in: target_folder, name: name, ext: audio.file.pathExtension, other_names: other_names, own_files: own_files)
 		if old_file != nil, !list.replaces_files {
 			return false
 		}
@@ -651,9 +670,14 @@ final class Model {
 		}
 		let song_cover = list.kind == .playlist ? await fetchCover(song_track.cover_url) : nil
 		defer { song_cover.map { try? FileManager.default.removeItem(at: $0) } }
-		try await saveTrack(song_track, from: audio, cover: album_cover ?? song_cover, to: target_folder)
+		let new_cover = album_cover ?? song_cover
+		let has_cover = new_cover != nil || song_track.cover_url == nil
+		if old_file != nil, !has_details || !has_cover {
+			throw ShellError(message: "Not replaced, because some details did not load")
+		}
+		try await saveTrack(song_track, from: audio, cover: new_cover, to: target_folder)
 		if let old_file, let new_file = saved_file {
-			saved_file = try await replaceFile(old_file, with: new_file, name: "\(trimmed(song_track.artist)) - \(trimmed(song_track.title))")
+			saved_file = try await replaceFile(old_file, with: new_file, name: name)
 		}
 		self.list?.songs[index].title = song_track.title
 		self.list?.songs[index].artist = song_track.artist
@@ -676,9 +700,11 @@ final class Model {
 			saved_file = nil
 			throw error
 		}
-		let target = uniqueFile(in: new_file.deletingLastPathComponent(), name: name, ext: new_file.pathExtension)
-		try FileManager.default.moveItem(at: new_file, to: target)
-		await file_changed(old_file, target)
+		let target = uniqueFile(in: new_file.deletingLastPathComponent(), name: name, ext: new_file.pathExtension, current: new_file)
+		if target != new_file {
+			try FileManager.default.moveItem(at: new_file, to: target)
+		}
+		await file_replaced(old_file, target)
 		return target
 	}
 
@@ -730,7 +756,7 @@ final class Model {
 			genres.remember(track.genre)
 			return
 		}
-		let target = uniqueFile(in: folder, name: "\(trimmed(track.artist)) - \(trimmed(track.title))", ext: source.pathExtension)
+		let target = uniqueFile(in: folder, name: songFileName(artist: track.artist, title: track.title), ext: source.pathExtension)
 		try await writeAudio(from: source, to: target, tags: track.tags(ext: target.pathExtension), cover: cover, log: appendLog)
 		saved_file = target
 		genres.remember(track.genre)
@@ -762,7 +788,7 @@ final class Model {
 				continue
 			}
 			status = "Saving part \(number + 1) of \(included.count)…"
-			let target = uniqueFile(in: folder, name: "\(trimmed(part.artist)) - \(trimmed(part.title))", ext: source.pathExtension)
+			let target = uniqueFile(in: folder, name: songFileName(artist: part.artist, title: part.title), ext: source.pathExtension)
 			let tags = track.partTags(part, track: track.part_tracks[index], ext: target.pathExtension)
 			try await writeAudio(from: source, to: target, tags: tags, cover: cover, range: (start, end), log: appendLog)
 			saved_file = target

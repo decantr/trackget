@@ -198,18 +198,40 @@ func albumFolder(in folder: URL, artist: String, album: String) -> URL {
 	}
 }
 
-// The site often names the guests only on the song page, so "Song" and "Song (feat. B)" are the same file
-func existingSong(in folder: URL, artist: String, title: String, ext: String, besides own_files: [URL]) -> URL? {
-	func key(_ name: String) -> String {
-		safeName(name.replacing(/(?i)\s*[\(\[](feat|ft|featuring)\b[^\)\]]*[\)\]]/, with: "")).lowercased()
+func songFileName(artist: String, title: String) -> String {
+	safeName("\(trimmed(artist)) - \(trimmed(title))")
+}
+
+private func withoutGuests(_ name: String) -> String {
+	name.replacing(/(?i)\s*[\(\[](feat|ft|featuring)\b[^\)\]]*[\)\]]/, with: "")
+}
+
+func existingSong(in folder: URL, name: String, ext: String, other_names: [String] = [], own_files: [URL] = []) -> URL? {
+	func baseName(_ file: URL) -> String {
+		file.deletingPathExtension().lastPathComponent.lowercased()
 	}
-	let wanted = key("\(trimmed(artist)) - \(trimmed(title))")
-	let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-	return files.first { file in
-		file.pathExtension.lowercased() == ext.lowercased()
-			&& key(file.deletingPathExtension().lastPathComponent) == wanted
-			&& !own_files.contains { isSameFile($0, file) }
+	let wanted = name.lowercased()
+	let all_files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+	let files = all_files.filter { file in
+		file.pathExtension.lowercased() == ext.lowercased() && !own_files.contains { isSameFile($0, file) }
 	}
+	if let exact = files.first(where: { baseName($0) == wanted }) {
+		return exact
+	}
+	// A second song with the same title was saved as "Song (2)"
+	if own_files.contains(where: { baseName($0) == wanted }) {
+		let numbered = files.filter { baseName($0).hasPrefix(wanted) && baseName($0).dropFirst(wanted.count).wholeMatch(of: /\ \(\d+\)/) != nil }
+		return numbered.min { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+	}
+	// The site often names the guests only on the song page, so "Song" can be "Song (feat. B)"
+	let taken = other_names.map { $0.lowercased() }
+	let similar = files.filter { file in
+		let found = baseName(file)
+		return withoutGuests(found) == withoutGuests(wanted)
+			&& (withoutGuests(found) == found || withoutGuests(wanted) == wanted)
+			&& !taken.contains(found)
+	}
+	return similar.count == 1 ? similar[0] : nil
 }
 
 @MainActor

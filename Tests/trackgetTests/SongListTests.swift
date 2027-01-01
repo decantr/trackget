@@ -267,6 +267,7 @@ private final class FakeYtDlp {
 	var list_exit_code: Int32 = 0
 	var chapters = "NA"
 	var has_song_details = true
+	var is_corrupt = false
 	var download_arguments: [String] = []
 	var downloads: [String] = []
 	var looked_up: [String] = []
@@ -314,6 +315,9 @@ private final class FakeYtDlp {
 		let folder = arguments[arguments.firstIndex(of: "-P")! + 1]
 		try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
 		try await runFfmpeg(["-f", "lavfi", "-i", "sine=d=3", "\(folder)/audio.mp3"])
+		if is_corrupt {
+			try Data("no sound".utf8).write(to: URL(fileURLWithPath: "\(folder)/audio.mp3"))
+		}
 		fields.forEach(onLine)
 		onLine("[progress]  50.0%")
 		onLine("[file] \(folder)/audio.mp3")
@@ -860,6 +864,23 @@ struct ListDownloadTests {
 		#expect(model.list?.waiting.count == 3)
 	}
 
+	@Test(arguments: [true, false])
+	func typedFolderNameChecksSkippedSongsAgain(is_album: Bool) async {
+		fake.list_id = album_id
+		await lookUp(album_url)
+		await download()
+		await model.lookUp()
+		await download()
+		model.track.genre = "Jazz"
+		#expect(!model.can_download)
+		if is_album {
+			model.track.album = "Other"
+		} else {
+			model.track.album_artist = "Other"
+		}
+		#expect(model.can_download)
+	}
+
 	@Test func replacesExistingSongsWhenAsked() async throws {
 		fake.list_id = album_id
 		fake.titles = ["One", "Two"]
@@ -871,7 +892,7 @@ struct ListDownloadTests {
 		#expect(model.list?.waiting.isEmpty == true)
 
 		var changed: [String] = []
-		model.file_changed = { old_file, new_file in changed += [old_file.lastPathComponent, new_file.lastPathComponent] }
+		model.file_replaced = { old_file, new_file in changed += [old_file.lastPathComponent, new_file.lastPathComponent] }
 		model.list?.replaces_files = true
 		#expect(model.can_download)
 		model.track.genre = "Jazz"
@@ -902,6 +923,93 @@ struct ListDownloadTests {
 		#expect(model.status == "Saved 0 of 1 songs")
 	}
 
+	private func savedOnce(_ address: String) async throws -> [String: Data] {
+		fake.titles = ["One"]
+		await lookUp(address)
+		await download()
+		await model.lookUp()
+		model.list?.replaces_files = true
+		return try contents(address == album_url ? "Editors/Debut" : "")
+	}
+
+	private func contents(_ path: String = "") throws -> [String: Data] {
+		try Dictionary(uniqueKeysWithValues: files(path).map { ($0, try Data(contentsOf: folder.appendingPathComponent("\(path)/\($0)"))) })
+	}
+
+	@Test func corruptDownloadKeepsTheOldFile() async throws {
+		let old_files = try await savedOnce(playlist_url)
+		fake.is_corrupt = true
+		await download()
+		#expect(try contents() == old_files)
+		#expect(apple.trashed.isEmpty)
+		#expect(model.status == "Saved 0 of 1 songs")
+	}
+
+	@Test func failedSearchKeepsTheOldFile() async throws {
+		let old_files = try await savedOnce(playlist_url)
+		try FileManager.default.removeItem(at: folder.appendingPathComponent("cache"))
+		apple.search_fails = true
+		await download()
+		#expect(try contents() == old_files)
+		#expect(apple.trashed.isEmpty)
+		#expect(model.list?.songs[0].state == .failed("Not replaced, because some details did not load"))
+		#expect(model.status == "Saved 0 of 1 songs. Some details did not load, see log")
+	}
+
+	@Test(arguments: [playlist_url, album_url])
+	func failedCoverKeepsTheOldFile(address: String) async throws {
+		fake.list_id = address == album_url ? album_id : "PLabc"
+		let old_files = try await savedOnce(address)
+		apple.failing_covers = 1
+		await download()
+		#expect(try contents(address == album_url ? "Editors/Debut" : "") == old_files)
+		#expect(apple.trashed.isEmpty)
+	}
+
+	@Test func albumWithoutDetailsKeepsTheOldFile() async throws {
+		fake.list_id = album_id
+		let old_files = try await savedOnce(album_url)
+		model.list?.has_details = false
+		await download()
+		#expect(try contents("Editors/Debut") == old_files)
+		#expect(apple.trashed.isEmpty)
+	}
+
+	@Test func oneFailedSearchDoesNotStopTheNextReplace() async throws {
+		fake.titles = ["One", "Two"]
+		await lookUp(playlist_url)
+		await download()
+		await model.lookUp()
+		model.list?.replaces_files = true
+		try FileManager.default.removeItem(at: folder.appendingPathComponent("cache"))
+		apple.onSearch = { [apple, fake] in apple.search_fails = fake.downloads.last == "One" }
+		await download()
+		#expect(apple.trashed == ["Editors - Two (feat. Guest).mp3"])
+		#expect(model.status == "Saved 1 of 2 songs. Some details did not load, see log")
+	}
+
+	@Test func replaceKeepsTheFileOfAnotherSongInTheList() async throws {
+		fake.titles = ["One (feat. Guest)", "One"]
+		try Data().write(to: folder.appendingPathComponent("Editors - One.mp3"))
+		await lookUp(playlist_url)
+		model.list?.songs[1].include = false
+		model.list?.replaces_files = true
+		await download()
+		#expect(apple.trashed.isEmpty)
+		#expect(try files() == ["Editors - One (feat. Guest).mp3", "Editors - One.mp3"])
+	}
+
+	@Test func replacedSongGetsTheNewNameWithoutNumber() async throws {
+		fake.titles = ["One"]
+		try Data().write(to: folder.appendingPathComponent("Editors - One.mp3"))
+		await lookUp(playlist_url)
+		model.list?.replaces_files = true
+		await download()
+		#expect(apple.trashed == ["Editors - One.mp3"])
+		#expect(try files() == ["Editors - One (feat. Guest).mp3"])
+		#expect(model.list?.songs[0].saved?.file.lastPathComponent == "Editors - One (feat. Guest).mp3")
+	}
+
 	@Test func findsExistingSongByTheNamesOfItsPage() async throws {
 		fake.titles = ["One"]
 		fake.has_song_details = false
@@ -914,11 +1022,40 @@ struct ListDownloadTests {
 		#expect(model.list?.songs.map(\.state) == [.skipped])
 	}
 
-	@Test func savesBothSongsWithTheSameTitle() async throws {
+	@Test func savesAndReplacesBothSongsWithTheSameTitle() async throws {
+		let both_files = ["Editors - One (feat. Guest) (2).mp3", "Editors - One (feat. Guest).mp3"]
 		fake.titles = ["One", "One"]
 		await lookUp(playlist_url)
 		await download()
-		#expect(try files() == ["Editors - One (feat. Guest) (2).mp3", "Editors - One (feat. Guest).mp3"])
+		#expect(try files() == both_files)
+
+		await model.lookUp()
+		model.list?.replaces_files = true
+		await download()
+		#expect(try files() == both_files)
+		#expect(apple.trashed.sorted() == both_files)
+	}
+
+	@Test func existingSongPrefersTheExactName() throws {
+		func found(_ name: String, _ files: [String], others: [String] = [], own: [String] = []) throws -> String? {
+			let songs = folder.appendingPathComponent(UUID().uuidString)
+			try FileManager.default.createDirectory(at: songs, withIntermediateDirectories: true)
+			for file in files {
+				try Data().write(to: songs.appendingPathComponent("\(file).mp3"))
+			}
+			let own_files = own.map { songs.appendingPathComponent("\($0).mp3") }
+			return existingSong(in: songs, name: name, ext: "mp3", other_names: others, own_files: own_files)?.deletingPathExtension().lastPathComponent
+		}
+		let versions = ["A - One", "A - One (feat. B)", "A - One (feat. C)"]
+		for name in versions {
+			#expect(try found(name, versions) == name)
+		}
+		#expect(try found("A - One", ["A - One (feat. B)", "A - One (feat. C)"]) == nil)
+		#expect(try found("A - One (feat. B)", ["A - One (feat. C)"]) == nil)
+		#expect(try found("A - One (feat. B)", ["A - One"]) == "A - One")
+		#expect(try found("A - One (feat. B)", ["A - One"], others: ["A - One"]) == nil)
+		#expect(try found("A - One", ["A - One", "A - One (10)", "A - One (2)", "A - One (Live)"], own: ["A - One"]) == "A - One (2)")
+		#expect(try found("A - One", ["A - One (2)"]) == nil)
 	}
 
 	@Test func existingSongNeedsTheSameNameAndFormat() throws {
@@ -926,14 +1063,14 @@ struct ListDownloadTests {
 			try Data().write(to: folder.appendingPathComponent(name))
 		}
 		func found(_ title: String, _ ext: String = "mp3") -> String? {
-			existingSong(in: folder, artist: "A", title: title, ext: ext, besides: [])?.lastPathComponent
+			existingSong(in: folder, name: songFileName(artist: "A", title: title), ext: ext)?.lastPathComponent
 		}
 		#expect(found("Song") == "a - Song (feat. B).mp3")
 		#expect(found("AC/DC") == "A - AC-DC.mp3")
 		#expect(found("In the Flesh?") == nil)
 		#expect(found("Live") == nil)
 		#expect(found("Song", "m4a") == nil)
-		#expect(existingSong(in: folder.appendingPathComponent("none"), artist: "A", title: "Song", ext: "mp3", besides: []) == nil)
+		#expect(existingSong(in: folder.appendingPathComponent("none"), name: "A - Song", ext: "mp3") == nil)
 	}
 
 	@Test func ageRestrictedSongIsNotTriedAgain() async {

@@ -12,6 +12,8 @@ struct ContentView: View {
 	@State private var library: Library
 	@State private var tab = AppTab.download
 	@State private var show_settings = false
+	@AppStorage("output_folder") private var output_folder = defaultFolder().path
+	@AppStorage("audio_format") private var audio_format = AudioFormat.mp3
 
 	init() {
 		let genres = GenreList()
@@ -24,6 +26,10 @@ struct ContentView: View {
 		model.file_changed = { [weak editor, weak library] old_file, new_file in
 			await editor?.followFile(old_file, to: new_file)
 			await library?.fileChanged(old_file, to: new_file)
+		}
+		model.file_replaced = { [weak editor, weak library] old_file, new_file in
+			await library?.fileChanged(old_file, to: new_file)
+			await editor?.reopen(old_file, as: new_file)
 		}
 		library.file_changed = { [weak model, weak editor] old_file, new_file in
 			model?.followFile(old_file, to: new_file)
@@ -100,6 +106,8 @@ struct ContentView: View {
 			async let app_check: Void = model.checkAppUpdate()
 			_ = await (ytdlp_check, app_check)
 		}
+		.onChange(of: output_folder) { model.checkSkippedAgain() }
+		.onChange(of: audio_format) { model.checkSkippedAgain() }
 		.onDisappear { editor.close() }
 	}
 

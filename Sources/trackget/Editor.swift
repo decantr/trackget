@@ -230,6 +230,19 @@ final class Editor {
 		await loadCover(of: new_file, info)
 	}
 
+	// The new audio can have another length, so cuts and trims of the old one do not fit
+	func reopen(_ old_file: URL, as new_file: URL) async {
+		while busy {
+			try? await Task.sleep(for: .milliseconds(100))
+		}
+		guard let file, isSameFile(file, old_file) else {
+			return
+		}
+		let edits = changed_tags
+		await open(new_file)
+		fill(edits)
+	}
+
 	func convert(to format: AudioFormat) async {
 		guard let file, can_write else {
 			return

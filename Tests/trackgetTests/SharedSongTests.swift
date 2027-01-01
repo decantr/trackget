@@ -69,6 +69,40 @@ struct SharedSongTests {
 		editor.close()
 	}
 
+	@Test func replacedSongOpensAgain() async throws {
+		let folder = try makeFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let old_file = try await makeSong("old.mp3", in: folder)
+		let other = try await makeSong("other.mp3", in: folder)
+		let library = Library(genres: genres, lock: lock)
+		let editor = Editor(genres: genres, lock: lock)
+		await library.scan(folder)
+		await editor.open(old_file)
+		editor.title = "Typed"
+		editor.move(.end, to: 4)
+		try FileManager.default.removeItem(at: old_file)
+		let new_file = folder.appendingPathComponent("new.mp3")
+		try await runFfmpeg(["-f", "lavfi", "-i", "sine=d=2", "-metadata", "title=New", "-metadata", "genre=Rock", new_file.path])
+
+		await editor.reopen(other, as: new_file)
+		#expect(editor.file == old_file)
+		let opening = Task { await editor.open(folder.appendingPathComponent("none.mp3")) }
+		while !editor.busy {
+			await Task.yield()
+		}
+		await editor.reopen(old_file, as: new_file)
+		await opening.value
+		#expect(editor.file == new_file)
+		#expect(abs(editor.duration - 2) < 0.2)
+		#expect(editor.trim_end == editor.duration)
+		#expect([editor.title, editor.genre] == ["Typed", "Rock"])
+
+		await library.fileChanged(old_file, to: new_file)
+		let row = library.songs.first { $0.url.lastPathComponent == "new.mp3" }
+		#expect(row?.tags["genre"] == "Rock")
+		editor.close()
+	}
+
 	@Test func editorFollowsOnlyItsOwnSongAndAtOnce() async throws {
 		let folder = try makeFolder()
 		defer { try? FileManager.default.removeItem(at: folder) }

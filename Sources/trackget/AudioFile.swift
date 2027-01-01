@@ -366,11 +366,11 @@ func safeName(_ name: String) -> String {
 	name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
 }
 
-func uniqueFile(in folder: URL, name: String, ext: String) -> URL {
+func uniqueFile(in folder: URL, name: String, ext: String, current: URL? = nil) -> URL {
 	let safe_name = safeName(name)
 	var candidate = folder.appendingPathComponent("\(safe_name).\(ext)")
 	var counter = 2
-	while FileManager.default.fileExists(atPath: candidate.path) {
+	while candidate.path != current?.path && FileManager.default.fileExists(atPath: candidate.path) {
 		candidate = folder.appendingPathComponent("\(safe_name) (\(counter)).\(ext)")
 		counter += 1
 	}
