@@ -9,6 +9,7 @@ enum SongState: Equatable {
 	case downloading(Double)
 	case working(String)
 	case saved
+	case skipped
 	case failed(String)
 }
 
@@ -76,6 +77,7 @@ struct SongList {
 	var title = ""
 	var songs: [ListSong] = []
 	var is_incomplete = false
+	var replaces_files = false
 	var has_details = false
 	var found_details = Track()
 	private(set) var has_places = false
@@ -84,7 +86,7 @@ struct SongList {
 		self.kind = kind
 	}
 
-	var waiting: [ListSong] { songs.filter { $0.include && $0.state != .saved } }
+	var waiting: [ListSong] { songs.filter { $0.include && $0.state != .saved && ($0.state != .skipped || replaces_files) } }
 	var is_complete: Bool { !waiting.isEmpty && waiting.allSatisfy(\.is_complete) }
 
 	var has_only_failed: Bool {
@@ -103,8 +105,16 @@ struct SongList {
 		songs.append(ListSong(entry, kind: kind))
 	}
 
+	// Another album or type can have another folder, where the song is still missing
+	mutating func checkSkippedAgain() {
+		for index in songs.indices where songs[index].state == .skipped {
+			songs[index].state = .waiting
+		}
+	}
+
 	mutating func setKind(_ new_kind: ListKind) {
 		kind = new_kind
+		checkSkippedAgain()
 		for index in songs.indices where !songs[index].is_edited && songs[index].state != .saved {
 			songs[index].use(songs[index].entry.guess(for: new_kind))
 		}
@@ -185,6 +195,20 @@ func albumFolder(in folder: URL, artist: String, album: String) -> URL {
 	[artist, album].reduce(folder) { parent, name in
 		// Finder hides a folder that starts with a dot
 		parent.appendingPathComponent(safeName(trimmed(name)).replacing(/^\./, with: "_"), isDirectory: true)
+	}
+}
+
+// The site often names the guests only on the song page, so "Song" and "Song (feat. B)" are the same file
+func existingSong(in folder: URL, artist: String, title: String, ext: String, besides own_files: [URL]) -> URL? {
+	func key(_ name: String) -> String {
+		safeName(name.replacing(/(?i)\s*[\(\[](feat|ft|featuring)\b[^\)\]]*[\)\]]/, with: "")).lowercased()
+	}
+	let wanted = key("\(trimmed(artist)) - \(trimmed(title))")
+	let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+	return files.first { file in
+		file.pathExtension.lowercased() == ext.lowercased()
+			&& key(file.deletingPathExtension().lastPathComponent) == wanted
+			&& !own_files.contains { isSameFile($0, file) }
 	}
 }
 

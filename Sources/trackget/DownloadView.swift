@@ -136,6 +136,9 @@ struct DownloadView: View {
 			return "Download"
 		}
 		let count = list.waiting.count
+		if count == 0 {
+			return "Download"
+		}
 		if list.has_only_failed {
 			return "Retry Failed (\(count))"
 		}

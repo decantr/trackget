@@ -242,6 +242,8 @@ private final class FakeApple {
 	var search_fails = false
 	var artist: String?
 	var onSearch: () -> Void = {}
+	var trashed: [String] = []
+	var trash_fails = false
 
 	func find(_ id: Int) throws -> [AppleSong] {
 		requested.append(id)
@@ -353,6 +355,13 @@ struct ListDownloadTests {
 					throw ShellError(message: "offline")
 				}
 				return try Data(contentsOf: picture)
+			},
+			trash: { [apple] file in
+				if apple.trash_fails {
+					throw ShellError(message: "No Trash")
+				}
+				apple.trashed.append(file.lastPathComponent)
+				try FileManager.default.removeItem(at: file)
 			}
 		)
 		fake.model = model
@@ -817,6 +826,114 @@ struct ListDownloadTests {
 		await lookUp(playlist_url)
 		await download()
 		#expect(model.list?.songs.map(\.state) == [.saved, .failed("Video unavailable"), .saved])
+	}
+
+	@Test func fillsInOnlyTheMissingSongs() async throws {
+		fake.list_id = album_id
+		await lookUp(album_url)
+		await download()
+		let all_files = try files("Editors/Debut")
+		try FileManager.default.removeItem(at: folder.appendingPathComponent("Editors/Debut/Editors - Two (feat. Guest).mp3"))
+		fake.downloads = []
+
+		await model.lookUp()
+		await download()
+		#expect(fake.downloads == ["Two"])
+		#expect(try files("Editors/Debut") == all_files)
+		#expect(model.list?.songs.map(\.state) == [.skipped, .saved, .skipped])
+		#expect(model.status == "Saved 1 of 3 songs, 2 already in the folder")
+		#expect(model.list?.waiting.isEmpty == true)
+		#expect(!model.can_download)
+
+		await model.setListKind(.playlist)
+		#expect(model.list?.songs.map(\.state) == [.waiting, .saved, .waiting])
+	}
+
+	@Test func anotherAlbumChecksSkippedSongsAgain() async {
+		fake.list_id = album_id
+		await lookUp(album_url)
+		await download()
+		await model.lookUp()
+		await download()
+		#expect(model.list?.waiting.isEmpty == true)
+		await model.useListAlbum(edition("Other", id: nil))
+		#expect(model.list?.waiting.count == 3)
+	}
+
+	@Test func replacesExistingSongsWhenAsked() async throws {
+		fake.list_id = album_id
+		fake.titles = ["One", "Two"]
+		await lookUp(album_url)
+		await download()
+		let old_files = try files("Editors/Debut")
+		await model.lookUp()
+		await download()
+		#expect(model.list?.waiting.isEmpty == true)
+
+		var changed: [String] = []
+		model.file_changed = { old_file, new_file in changed += [old_file.lastPathComponent, new_file.lastPathComponent] }
+		model.list?.replaces_files = true
+		#expect(model.can_download)
+		model.track.genre = "Jazz"
+		await download()
+		#expect(apple.trashed == ["Editors - One (feat. Guest).mp3", "Editors - Two (feat. Guest).mp3"])
+		#expect(try files("Editors/Debut") == old_files)
+		#expect(changed == old_files.flatMap { [$0, $0] })
+		let file = try #require(model.list?.songs[0].saved?.file)
+		#expect(file.lastPathComponent == "Editors - One (feat. Guest).mp3")
+		#expect(try await readAudioInfo(file).tags["genre"] == "Jazz")
+		#expect(model.status == "Saved 2 of 2 songs")
+	}
+
+	@Test(arguments: [true, false])
+	func failedReplaceKeepsTheOldFile(is_locked: Bool) async throws {
+		fake.titles = ["One"]
+		await lookUp(playlist_url)
+		await download()
+		let old_files = try files()
+		await model.lookUp()
+		model.list?.replaces_files = true
+		apple.trash_fails = !is_locked
+		lock.is_held = is_locked
+		await download()
+		#expect(try files() == old_files)
+		#expect(apple.trashed.isEmpty)
+		#expect(model.list?.songs[0].saved == nil)
+		#expect(model.status == "Saved 0 of 1 songs")
+	}
+
+	@Test func findsExistingSongByTheNamesOfItsPage() async throws {
+		fake.titles = ["One"]
+		fake.has_song_details = false
+		apple.artist = "Somebody"
+		await lookUp(playlist_url)
+		await download()
+		await model.lookUp()
+		await download()
+		#expect(try files() == ["Somebody - One.mp3"])
+		#expect(model.list?.songs.map(\.state) == [.skipped])
+	}
+
+	@Test func savesBothSongsWithTheSameTitle() async throws {
+		fake.titles = ["One", "One"]
+		await lookUp(playlist_url)
+		await download()
+		#expect(try files() == ["Editors - One (feat. Guest) (2).mp3", "Editors - One (feat. Guest).mp3"])
+	}
+
+	@Test func existingSongNeedsTheSameNameAndFormat() throws {
+		for name in ["A - In the Flesh.mp3", "a - Song (feat. B).mp3", "A - AC-DC.mp3", "A - Live (Live).mp3"] {
+			try Data().write(to: folder.appendingPathComponent(name))
+		}
+		func found(_ title: String, _ ext: String = "mp3") -> String? {
+			existingSong(in: folder, artist: "A", title: title, ext: ext, besides: [])?.lastPathComponent
+		}
+		#expect(found("Song") == "a - Song (feat. B).mp3")
+		#expect(found("AC/DC") == "A - AC-DC.mp3")
+		#expect(found("In the Flesh?") == nil)
+		#expect(found("Live") == nil)
+		#expect(found("Song", "m4a") == nil)
+		#expect(existingSong(in: folder.appendingPathComponent("none"), artist: "A", title: "Song", ext: "mp3", besides: []) == nil)
 	}
 
 	@Test func ageRestrictedSongIsNotTriedAgain() async {

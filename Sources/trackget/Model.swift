@@ -80,6 +80,7 @@ final class Model {
 	@ObservationIgnored private let find_match: (String, String) async throws -> AppleMatch?
 	@ObservationIgnored private let find_tracks: (Int) async throws -> [AppleSong]
 	@ObservationIgnored private let fetch_cover: (URL) async throws -> Data
+	@ObservationIgnored private let trash: (URL) throws -> Void
 
 	init(
 		genres: GenreList,
@@ -90,7 +91,8 @@ final class Model {
 		run_ytdlp: @escaping RunYtDlp = { try await runProcess(Tools.path("yt-dlp"), $0, onLine: $1) },
 		find_match: @escaping (String, String) async throws -> AppleMatch? = { try await appleMatch(title: $0, artist: $1) },
 		find_tracks: @escaping (Int) async throws -> [AppleSong] = appleAlbumTracks,
-		fetch_cover: @escaping (URL) async throws -> Data = fetchData
+		fetch_cover: @escaping (URL) async throws -> Data = fetchData,
+		trash: @escaping (URL) throws -> Void = moveToTrash
 	) {
 		self.genres = genres
 		self.lock = lock
@@ -101,6 +103,7 @@ final class Model {
 		self.find_match = find_match
 		self.find_tracks = find_tracks
 		self.fetch_cover = fetch_cover
+		self.trash = trash
 	}
 
 	func followFile(_ old_file: URL, to new_file: URL) {
@@ -398,6 +401,7 @@ final class Model {
 
 	func useListAlbum(_ choice: AppleAlbum?) async {
 		track.useAlbum(choice)
+		list?.checkSkippedAgain()
 		fillAlbumNames()
 		await work("Finding track numbers") {
 			await self.findPlaces()
@@ -583,13 +587,18 @@ final class Model {
 		var album_cover: URL?
 		defer { album_cover.map { try? FileManager.default.removeItem(at: $0) } }
 		var saved = 0
+		var skipped = 0
 		for (number, song) in waiting.enumerated() where !stop_requested {
 			progress = Double(number) / Double(waiting.count)
 			status = "Downloading \(number + 1) of \(waiting.count): \(song.title)…"
 			do {
-				try await saveSong(song, album_cover: &album_cover, to: folder, format: format, remove_non_music: remove_non_music)
-				setState(.saved, of: song.id)
-				saved += 1
+				if try await saveSong(song, album_cover: &album_cover, to: folder, format: format, remove_non_music: remove_non_music) {
+					setState(.saved, of: song.id)
+					saved += 1
+				} else {
+					setState(.skipped, of: song.id)
+					skipped += 1
+				}
 			} catch is AgeRestricted {
 				markAgeRestricted(song)
 			} catch {
@@ -599,15 +608,22 @@ final class Model {
 		}
 		let undecided = list?.kind == .playlist ? list?.songs.count(where: \.needs_album_choice) ?? 0 : 0
 		status = "Saved \(saved) of \(waiting.count) songs"
+			+ (skipped > 0 ? ", \(skipped) already in the folder" : "")
 			+ (stop_requested ? ", stopped" : "")
 			+ (undecided > 0 ? ", choose an album for \(undecided)" : "")
 			+ (failed_covers > 0 ? ", no album cover for \(failed_covers)" : "")
 			+ (search_failed && !stop_requested ? ". Some details did not load, see log" : "")
 	}
 
-	private func saveSong(_ song: ListSong, album_cover: inout URL?, to folder: URL, format: AudioFormat, remove_non_music: Bool) async throws {
+	// Returns false when the folder already has the song
+	private func saveSong(_ song: ListSong, album_cover: inout URL?, to folder: URL, format: AudioFormat, remove_non_music: Bool) async throws -> Bool {
 		guard let list, let index = list.songs.firstIndex(where: { $0.id == song.id }) else {
-			return
+			return false
+		}
+		let target_folder = list.kind == .album ? albumFolder(in: folder, artist: track.parts_album_artist, album: track.album) : folder
+		let own_files = list.songs.compactMap(\.saved?.file)
+		if !list.replaces_files, existingSong(in: target_folder, artist: song.artist, title: song.title, ext: format.rawValue, besides: own_files) != nil {
+			return false
 		}
 		let temp_dir = makeTempFolder()
 		defer { try? FileManager.default.removeItem(at: temp_dir) }
@@ -618,14 +634,17 @@ final class Model {
 
 		setState(.working("Tagging…"), of: song.id)
 		let named = song.is_edited ? TrackGuess(artist: trimmed(song.artist), title: trimmed(song.title)) : nil
-		var target_folder = folder
 		let song_track: Track
 		if list.kind == .album {
 			let guess = named ?? metadataTrack(audio.fields) ?? TrackGuess(artist: song.artist, title: song.title)
 			song_track = list.albumTrack(at: index, guess: guess, details: track)
-			target_folder = albumFolder(in: folder, artist: track.parts_album_artist, album: track.album)
 		} else {
 			song_track = await detailedTrack(audio.fields, named: named)
+		}
+		// The song page can have other names than the list
+		let old_file = existingSong(in: target_folder, artist: song_track.artist, title: song_track.title, ext: audio.file.pathExtension, besides: own_files)
+		if old_file != nil, !list.replaces_files {
+			return false
 		}
 		if list.kind == .album, album_cover == nil {
 			album_cover = await fetchCover(track.cover_url)
@@ -633,6 +652,9 @@ final class Model {
 		let song_cover = list.kind == .playlist ? await fetchCover(song_track.cover_url) : nil
 		defer { song_cover.map { try? FileManager.default.removeItem(at: $0) } }
 		try await saveTrack(song_track, from: audio, cover: album_cover ?? song_cover, to: target_folder)
+		if let old_file, let new_file = saved_file {
+			saved_file = try await replaceFile(old_file, with: new_file, name: "\(trimmed(song_track.artist)) - \(trimmed(song_track.title))")
+		}
 		self.list?.songs[index].title = song_track.title
 		self.list?.songs[index].artist = song_track.artist
 		self.list?.songs[index].album = song_track.album
@@ -640,6 +662,24 @@ final class Model {
 			// The choices of an album have the track number of its first song
 			SavedSong(file: $0, album_choices: list.kind == .playlist ? song_track.album_choices : [], apple_album: song_track.apple_album)
 		}
+		return true
+	}
+
+	private func replaceFile(_ old_file: URL, with new_file: URL, name: String) async throws -> URL {
+		do {
+			guard !lock.is_held else {
+				throw ShellError(message: "Not replaced, because another tab is changing a file")
+			}
+			try trash(old_file)
+		} catch {
+			try? FileManager.default.removeItem(at: new_file)
+			saved_file = nil
+			throw error
+		}
+		let target = uniqueFile(in: new_file.deletingLastPathComponent(), name: name, ext: new_file.pathExtension)
+		try FileManager.default.moveItem(at: new_file, to: target)
+		await file_changed(old_file, target)
+		return target
 	}
 
 	func useAlbum(_ choice: AppleAlbum?, for id: ListSong.ID) async {

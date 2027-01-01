@@ -33,6 +33,10 @@ struct SongListView: View {
 			if list.kind == .album {
 				albumDetails
 			}
+			if stage == nil, !list.songs.isEmpty {
+				Toggle("Replace existing songs", isOn: Binding(get: { list.replaces_files }, set: { model.list?.replaces_files = $0 }))
+					.help("Off: downloads only the songs that are not in the folder yet. On: downloads all songs and moves the old files to the Trash")
+			}
 		}
 		.disabled(model.busy)
 
@@ -146,6 +150,9 @@ private struct SongRow: View, Equatable {
 		} set: { value in
 			var changed = song
 			changed[keyPath: key] = value
+			if changed.state == .skipped {
+				changed.state = .waiting
+			}
 			update(changed)
 		}
 	}
@@ -212,6 +219,11 @@ private struct SongStateLabel: View {
 					.lineLimit(1)
 					.help(song.album)
 			}
+		case .skipped:
+			Label("Already saved", systemImage: "checkmark")
+				.foregroundStyle(.secondary)
+				.lineLimit(1)
+				.help("The folder already has this song. Turn on Replace existing songs to download it again")
 		case .failed(let reason):
 			Button(action: showLog) {
 				Text(reason)
