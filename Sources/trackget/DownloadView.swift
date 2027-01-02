@@ -8,6 +8,8 @@ struct DownloadView: View {
 	@State private var show_more = false
 	@State private var show_log = false
 	@State private var show_update_prompt = false
+	@State private var show_replace_prompt = false
+	@State private var replace_question = ""
 	@AppStorage("output_folder") private var output_folder = defaultFolder().path
 	@AppStorage("audio_format") private var audio_format = AudioFormat.mp3
 	@AppStorage("remove_non_music") private var remove_non_music = true
@@ -49,6 +51,12 @@ struct DownloadView: View {
 			}
 
 			footer
+		}
+		.alert("Replace this song?", isPresented: $show_replace_prompt) {
+			Button("Replace", role: .destructive) { startDownload() }
+			Button("Keep Current", role: .cancel) {}
+		} message: {
+			Text(replace_question)
 		}
 		.alert("Update before you download?", isPresented: $show_update_prompt) {
 			if model.update_available {
@@ -128,12 +136,17 @@ struct DownloadView: View {
 				TextField("Track number", text: $model.track.track_number)
 				TextField("Disc number", text: $model.track.disc_number)
 			}
+		} footer: {
+			if let existing_file = model.existing_file, model.saved_file == nil {
+				Label("Already saved: \(existing_file.lastPathComponent)", systemImage: "checkmark")
+					.foregroundStyle(.secondary)
+			}
 		}
 	}
 
 	private var download_label: String {
 		guard let list = model.list else {
-			return "Download"
+			return model.existing_file == nil ? "Download" : "Replace"
 		}
 		let count = list.waiting.count
 		if count == 0 {
@@ -207,7 +220,7 @@ struct DownloadView: View {
 				.lineLimit(1)
 				.truncationMode(.middle)
 			Spacer()
-			if let saved_file = model.saved_file {
+			if let saved_file = model.saved_file ?? model.existing_file {
 				Button("Show in Finder") {
 					NSWorkspace.shared.activateFileViewerSelecting([saved_file])
 				}
@@ -217,11 +230,6 @@ struct DownloadView: View {
 						.help("Trim or split this file in the Edit tab")
 				}
 			}
-			if model.is_already_saved {
-				Button("Replace") { Task { await download(replaces_file: true) } }
-					.disabled(!model.can_download)
-					.help("Downloads the song again and moves the old file to the Trash")
-			}
 			if model.can_stop {
 				Button("Stop", action: model.stop)
 					.help(model.is_saving_list ? "Finishes the current song first" : "Continues without the details from Apple")
@@ -230,21 +238,34 @@ struct DownloadView: View {
 				NoGenreWarning()
 			}
 			Button(download_label) {
-				if model.should_offer_update {
-					show_update_prompt = true
+				if let existing_file = model.existing_file {
+					Task { await askToReplace(existing_file) }
 				} else {
-					Task { await download() }
+					startDownload()
 				}
 			}
 			.keyboardShortcut(.defaultAction)
 			.disabled(!model.can_download)
-			.help("Saves \(audio_format.rawValue.uppercased()) to \(output_folder)")
+			.help(model.existing_file == nil ? "Saves \(audio_format.rawValue.uppercased()) to \(output_folder)" : "Compares both files before it replaces yours")
 		}
 		.padding()
 	}
 
-	private func download(replaces_file: Bool = false) async {
-		await model.download(to: URL(fileURLWithPath: output_folder), format: audio_format, remove_non_music: remove_non_music, replaces_file: replaces_file)
+	private func askToReplace(_ file: URL) async {
+		replace_question = await model.replaceQuestion(for: file, format: audio_format)
+		show_replace_prompt = true
+	}
+
+	private func startDownload() {
+		if model.should_offer_update {
+			show_update_prompt = true
+		} else {
+			Task { await download() }
+		}
+	}
+
+	private func download() async {
+		await model.download(to: URL(fileURLWithPath: output_folder), format: audio_format, remove_non_music: remove_non_music, replaces_file: model.existing_file != nil)
 	}
 
 	private func updateAndDownload() async {

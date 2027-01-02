@@ -206,32 +206,50 @@ private func withoutGuests(_ name: String) -> String {
 	name.replacing(/(?i)\s*[\(\[](feat|ft|featuring)\b[^\)\]]*[\)\]]/, with: "")
 }
 
-func existingSong(in folder: URL, name: String, ext: String, other_names: [String] = [], own_files: [URL] = []) -> URL? {
-	func baseName(_ file: URL) -> String {
+struct SongFolder {
+	private struct SongFile {
+		let url: URL
+		let name: String
+		let bare_name: String
+	}
+
+	private let files: [SongFile]
+
+	init(_ folder: URL, ext: String) {
+		let all_files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+		files = all_files.filter { $0.pathExtension.lowercased() == ext.lowercased() }.map { file in
+			let name = Self.baseName(file)
+			return SongFile(url: file, name: name, bare_name: withoutGuests(name))
+		}
+	}
+
+	private static func baseName(_ file: URL) -> String {
 		file.deletingPathExtension().lastPathComponent.lowercased()
 	}
-	let wanted = name.lowercased()
-	let all_files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-	let files = all_files.filter { file in
-		file.pathExtension.lowercased() == ext.lowercased() && !own_files.contains { isSameFile($0, file) }
+
+	func existingSong(name: String, other_names: [String] = [], own_files: [URL] = []) -> URL? {
+		func isOwn(_ file: SongFile) -> Bool {
+			own_files.contains { isSameFile($0, file.url) }
+		}
+		let wanted = name.lowercased()
+		if let exact = files.first(where: { $0.name == wanted && !isOwn($0) }) {
+			return exact.url
+		}
+		// A second song with the same title was saved as "Song (2)"
+		if own_files.contains(where: { Self.baseName($0) == wanted }) {
+			let numbered = files.filter { $0.name.hasPrefix(wanted) && $0.name.dropFirst(wanted.count).wholeMatch(of: /\ \(\d+\)/) != nil && !isOwn($0) }
+			return numbered.map(\.url).min { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+		}
+		// The site often names the guests only on the song page, so "Song" can be "Song (feat. B)"
+		let bare_name = withoutGuests(wanted)
+		let similar = files.filter { file in
+			file.bare_name == bare_name
+				&& (file.bare_name == file.name || bare_name == wanted)
+				&& !other_names.contains { $0.lowercased() == file.name }
+				&& !isOwn(file)
+		}
+		return similar.count == 1 ? similar[0].url : nil
 	}
-	if let exact = files.first(where: { baseName($0) == wanted }) {
-		return exact
-	}
-	// A second song with the same title was saved as "Song (2)"
-	if own_files.contains(where: { baseName($0) == wanted }) {
-		let numbered = files.filter { baseName($0).hasPrefix(wanted) && baseName($0).dropFirst(wanted.count).wholeMatch(of: /\ \(\d+\)/) != nil }
-		return numbered.min { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-	}
-	// The site often names the guests only on the song page, so "Song" can be "Song (feat. B)"
-	let taken = other_names.map { $0.lowercased() }
-	let similar = files.filter { file in
-		let found = baseName(file)
-		return withoutGuests(found) == withoutGuests(wanted)
-			&& (withoutGuests(found) == found || withoutGuests(wanted) == wanted)
-			&& !taken.contains(found)
-	}
-	return similar.count == 1 ? similar[0] : nil
 }
 
 @MainActor

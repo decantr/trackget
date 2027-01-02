@@ -46,7 +46,7 @@ final class Model {
 	var url = "" {
 		didSet {
 			if url != oldValue {
-				is_already_saved = false
+				existing_file = nil
 			}
 			if url != oldValue && (saved_file != nil || list != nil) {
 				clearTrack()
@@ -60,7 +60,7 @@ final class Model {
 				list?.checkSkippedAgain()
 			}
 			if track.title != oldValue.title || track.artist != oldValue.artist || track.split_parts != oldValue.split_parts {
-				is_already_saved = false
+				existing_file = nil
 			}
 		}
 	}
@@ -73,8 +73,8 @@ final class Model {
 	var status = ""
 	var log = ""
 	var saved_file: URL?
-	// The last download found the single song in the folder, so the app can offer to replace it
-	var is_already_saved = false
+	// A single song that the folder already has, so the app offers to replace it
+	var existing_file: URL?
 	var installed_version = ""
 	var latest_version: String?
 	var was_ytdlp_checked = false
@@ -124,6 +124,9 @@ final class Model {
 	func followFile(_ old_file: URL, to new_file: URL) {
 		if let saved_file, isSameFile(saved_file, old_file) {
 			self.saved_file = new_file
+		}
+		if let existing_file, old_file != new_file, isSameFile(existing_file, old_file) {
+			self.existing_file = nil
 		}
 		for index in list?.songs.indices ?? 0..<0 {
 			if let file = list?.songs[index].saved?.file, isSameFile(file, old_file) {
@@ -352,7 +355,7 @@ final class Model {
 	}
 
 	func checkSkippedAgain() {
-		is_already_saved = false
+		existing_file = nil
 		list?.checkSkippedAgain()
 	}
 
@@ -455,7 +458,11 @@ final class Model {
 		lookup_stage = .song
 		status = "Reading the song page…"
 		var fields: [String: String] = [:]
-		let arguments = ["--skip-download", "--no-playlist", "--no-warnings"] + metadataArguments() + [address]
+		let arguments = ["--skip-download", "--no-playlist", "--no-warnings"] + metadataArguments() + [
+			"--print", "[duration] %(duration)s",
+			"--print", "[formats] %(formats.:.{acodec,vcodec,asr,filesize,filesize_approx})j",
+			address,
+		]
 		var reason: String?
 		let exit_code = try await run_ytdlp(arguments) { line in
 			if !readField(line, into: &fields) {
@@ -599,9 +606,50 @@ final class Model {
 				self.saved_file = target
 				self.status = "Replaced \(target.lastPathComponent)"
 			}
-			self.is_already_saved = false
+			self.existing_file = nil
 			if self.failed_covers > 0 {
 				self.status += ", no album cover"
+			}
+		}
+	}
+
+	func replaceQuestion(for old_file: URL, format: AudioFormat) async -> String {
+		let stream = format.stream(in: track.streams)
+		let size = stream.flatMap { format.expectedSize(of: $0, duration: track.duration) }
+		let new_details = audioDetails(date: .now, size: size.map { "about \(fileSize($0))" }, sample_rate: stream?.asr)
+		return await """
+			Current
+			\(old_file.lastPathComponent)
+			\(fileDetails(old_file))
+
+			New
+			\(songFileName(artist: track.artist, title: track.title)).\(old_file.pathExtension)
+			\(new_details)
+
+			The current file moves to the Trash when the new one is ready.
+			"""
+	}
+
+	private func listFolder(_ list: SongList, in folder: URL) -> URL {
+		list.kind == .album ? albumFolder(in: folder, artist: track.parts_album_artist, album: track.album) : folder
+	}
+
+	func checkSaved(in folder: URL, format: AudioFormat) {
+		guard !busy else {
+			return
+		}
+		guard let list else {
+			// The last download can have found a file of another type than the chosen format
+			existing_file = savedSong(in: folder, ext: format.rawValue) ?? existing_file
+			return
+		}
+		existing_file = nil
+		let song_folder = SongFolder(listFolder(list, in: folder), ext: format.rawValue)
+		let names = list.songs.map { songFileName(artist: $0.artist, title: $0.title) }
+		let own_files = list.songs.compactMap(\.saved?.file)
+		for (index, song) in list.songs.enumerated() where song.state == .waiting {
+			if song_folder.existingSong(name: names[index], other_names: names, own_files: own_files) != nil {
+				setState(.skipped, of: song.id)
 			}
 		}
 	}
@@ -617,7 +665,7 @@ final class Model {
 			return false
 		}
 		saved_file = file
-		is_already_saved = true
+		existing_file = file
 		progress = nil
 		status = "Already saved: \(file.lastPathComponent)"
 		return true
@@ -674,11 +722,11 @@ final class Model {
 		guard let list, let index = list.songs.firstIndex(where: { $0.id == song.id }) else {
 			return false
 		}
-		let target_folder = list.kind == .album ? albumFolder(in: folder, artist: track.parts_album_artist, album: track.album) : folder
+		let target_folder = listFolder(list, in: folder)
 		let own_files = list.songs.compactMap(\.saved?.file)
 		let other_names = list.songs.filter { $0.id != song.id }.map { songFileName(artist: $0.artist, title: $0.title) }
 		let list_name = songFileName(artist: song.artist, title: song.title)
-		if !list.replaces_files, existingSong(in: target_folder, name: list_name, ext: format.rawValue, other_names: other_names, own_files: own_files) != nil {
+		if !list.replaces_files, SongFolder(target_folder, ext: format.rawValue).existingSong(name: list_name, other_names: other_names, own_files: own_files) != nil {
 			return false
 		}
 		let temp_dir = makeTempFolder()
@@ -705,7 +753,7 @@ final class Model {
 		}
 		// The song page can have other names than the list
 		let name = songFileName(artist: song_track.artist, title: song_track.title)
-		let old_file = existingSong(in: target_folder, name: name, ext: audio.file.pathExtension, other_names: other_names, own_files: own_files)
+		let old_file = SongFolder(target_folder, ext: audio.file.pathExtension).existingSong(name: name, other_names: other_names, own_files: own_files)
 		if old_file != nil, !list.replaces_files {
 			return false
 		}
@@ -978,7 +1026,7 @@ private func metadataArguments(when moment: String = "") -> [String] {
 }
 
 private func readField(_ line: String, into fields: inout [String: String]) -> Bool {
-	guard let match = line.firstMatch(of: /^\[(track|artist|artists|video_title|uploader|album|genre|year|chapters)\] (.*)$/) else {
+	guard let match = line.firstMatch(of: /^\[(track|artist|artists|video_title|uploader|album|genre|year|chapters|duration|formats)\] (.*)$/) else {
 		return false
 	}
 	fields[String(match.1)] = clean(String(match.2))
@@ -996,6 +1044,8 @@ private func pageTrack(_ fields: [String: String], guess: TrackGuess) -> Track {
 	track.artists = guess.artists.joined(separator: "; ")
 	track.album = fields["album"] ?? ""
 	track.year = fields["year"] ?? ""
+	track.duration = Double(fields["duration"] ?? "") ?? 0
+	track.streams = decodeStreams(fields["formats"] ?? "")
 	return track
 }
 

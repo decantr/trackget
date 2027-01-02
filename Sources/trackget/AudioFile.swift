@@ -220,6 +220,7 @@ struct AudioInfo {
 	let chapters: [Chapter]
 	// Keys are lowercase, because flac and opus store tags in upper case
 	let tags: [String: String]
+	var sample_rate: Double?
 
 	var has_cover: Bool { cover_count > 0 }
 
@@ -241,6 +242,7 @@ func readAudioInfo(_ file: URL) async throws -> AudioInfo {
 		}
 		struct Stream: Decodable {
 			let codec_type: String?
+			let sample_rate: String?
 			let width: Double?
 			let height: Double?
 			let tags: [String: String]?
@@ -257,7 +259,7 @@ func readAudioInfo(_ file: URL) async throws -> AudioInfo {
 	var output = ""
 	let status = try await runProcess(
 		Tools.path("ffprobe"),
-		["-v", "quiet", "-show_chapters", "-show_entries", "format=duration:format_tags:stream=codec_type,width,height:stream_tags", "-of", "json", file.path]
+		["-v", "quiet", "-show_chapters", "-show_entries", "format=duration:format_tags:stream=codec_type,sample_rate,width,height:stream_tags", "-of", "json", file.path]
 	) { line in
 		output += line + "\n"
 	}
@@ -284,7 +286,7 @@ func readAudioInfo(_ file: URL) async throws -> AudioInfo {
 	if let width = covers.first?.width, let height = covers.first?.height, width > 0, height > 0 {
 		cover_size = CGSize(width: width, height: height)
 	}
-	return AudioInfo(duration: Double(probe.format.duration ?? "") ?? 0, cover_count: covers.count, cover_size: cover_size, chapters: chapters, tags: tags)
+	return AudioInfo(duration: Double(probe.format.duration ?? "") ?? 0, cover_count: covers.count, cover_size: cover_size, chapters: chapters, tags: tags, sample_rate: audio?.sample_rate.flatMap { Double($0) })
 }
 
 // Streams decoded samples through a small buffer, so a long file never sits in memory
@@ -364,6 +366,16 @@ func detectSilence(_ file: URL, noise: String = "-40dB", seconds: Double = 1) as
 
 func safeName(_ name: String) -> String {
 	name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+}
+
+func fileDetails(_ file: URL) async -> String {
+	let attributes = try? FileManager.default.attributesOfItem(atPath: file.path)
+	let size = attributes?[.size] as? Int64
+	return audioDetails(
+		date: attributes?[.modificationDate] as? Date,
+		size: size.map(fileSize),
+		sample_rate: (try? await readAudioInfo(file))?.sample_rate
+	)
 }
 
 func uniqueFile(in folder: URL, name: String, ext: String, current: URL? = nil) -> URL {

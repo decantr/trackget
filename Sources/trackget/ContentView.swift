@@ -6,6 +6,19 @@ enum AppTab: Hashable {
 	case edit
 }
 
+// A change of any of these can change which songs are already in the folder
+private struct SavedCheck: Equatable {
+	let folder: String
+	let format: AudioFormat
+	let is_busy: Bool
+	let kind: ListKind?
+	let title: String
+	let artist: String
+	let is_split: Bool
+	let album: String
+	let album_artist: String
+}
+
 struct ContentView: View {
 	@State private var model: Model
 	@State private var editor: Editor
@@ -106,9 +119,27 @@ struct ContentView: View {
 			async let app_check: Void = model.checkAppUpdate()
 			_ = await (ytdlp_check, app_check)
 		}
-		.onChange(of: output_folder) { model.checkSkippedAgain() }
-		.onChange(of: audio_format) { model.checkSkippedAgain() }
+		.onChange(of: saved_check) { old_check, new_check in
+			if old_check.folder != new_check.folder || old_check.format != new_check.format {
+				model.checkSkippedAgain()
+			}
+			model.checkSaved(in: URL(fileURLWithPath: output_folder), format: audio_format)
+		}
 		.onDisappear { editor.close() }
+	}
+
+	private var saved_check: SavedCheck {
+		SavedCheck(
+			folder: output_folder,
+			format: audio_format,
+			is_busy: model.busy,
+			kind: model.list?.kind,
+			title: model.track.title,
+			artist: model.track.artist,
+			is_split: model.track.split_parts,
+			album: model.track.album,
+			album_artist: model.track.album_artist
+		)
 	}
 
 	private func edit(_ file: URL) {

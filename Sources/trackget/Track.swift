@@ -15,6 +15,8 @@ struct Track {
 	var chapter_count = 0
 	var apple_album: AppleAlbum?
 	var album_choices: [AppleAlbum] = []
+	var duration = 0.0
+	var streams: [AudioStream] = []
 	private var cover_album = ""
 
 	var is_complete: Bool {
