@@ -217,6 +217,11 @@ struct DownloadView: View {
 						.help("Trim or split this file in the Edit tab")
 				}
 			}
+			if model.is_already_saved {
+				Button("Replace") { Task { await download(replaces_file: true) } }
+					.disabled(!model.can_download)
+					.help("Downloads the song again and moves the old file to the Trash")
+			}
 			if model.can_stop {
 				Button("Stop", action: model.stop)
 					.help(model.is_saving_list ? "Finishes the current song first" : "Continues without the details from Apple")
@@ -238,8 +243,8 @@ struct DownloadView: View {
 		.padding()
 	}
 
-	private func download() async {
-		await model.download(to: URL(fileURLWithPath: output_folder), format: audio_format, remove_non_music: remove_non_music)
+	private func download(replaces_file: Bool = false) async {
+		await model.download(to: URL(fileURLWithPath: output_folder), format: audio_format, remove_non_music: remove_non_music, replaces_file: replaces_file)
 	}
 
 	private func updateAndDownload() async {

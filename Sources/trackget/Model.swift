@@ -45,6 +45,9 @@ final class Model {
 
 	var url = "" {
 		didSet {
+			if url != oldValue {
+				is_already_saved = false
+			}
 			if url != oldValue && (saved_file != nil || list != nil) {
 				clearTrack()
 			}
@@ -54,7 +57,10 @@ final class Model {
 	var track = Track() {
 		didSet {
 			if track.album != oldValue.album || track.parts_album_artist != oldValue.parts_album_artist {
-				checkSkippedAgain()
+				list?.checkSkippedAgain()
+			}
+			if track.title != oldValue.title || track.artist != oldValue.artist || track.split_parts != oldValue.split_parts {
+				is_already_saved = false
 			}
 		}
 	}
@@ -67,6 +73,8 @@ final class Model {
 	var status = ""
 	var log = ""
 	var saved_file: URL?
+	// The last download found the single song in the folder, so the app can offer to replace it
+	var is_already_saved = false
 	var installed_version = ""
 	var latest_version: String?
 	var was_ytdlp_checked = false
@@ -344,6 +352,7 @@ final class Model {
 	}
 
 	func checkSkippedAgain() {
+		is_already_saved = false
 		list?.checkSkippedAgain()
 	}
 
@@ -542,7 +551,7 @@ final class Model {
 		}
 	}
 
-	func download(to folder: URL, format: AudioFormat, remove_non_music: Bool) async {
+	func download(to folder: URL, format: AudioFormat, remove_non_music: Bool, replaces_file: Bool = false) async {
 		guard !busy else {
 			return
 		}
@@ -555,6 +564,9 @@ final class Model {
 		}
 		saved_file = nil
 		await work("Downloading") {
+			if !replaces_file, self.findSavedSong(in: folder, ext: format.rawValue) {
+				return
+			}
 			let temp_dir = makeTempFolder()
 			defer { try? FileManager.default.removeItem(at: temp_dir) }
 			let audio = try await self.fetchAudio(from: trimmed(self.url), into: temp_dir, format: format, remove_non_music: remove_non_music) { state in
@@ -569,14 +581,46 @@ final class Model {
 					break
 				}
 			}
+			// The download can have another file type than the chosen format
+			if !replaces_file, self.findSavedSong(in: folder, ext: audio.file.pathExtension) {
+				return
+			}
+			let old_file = replaces_file ? self.savedSong(in: folder, ext: audio.file.pathExtension) : nil
 			self.failed_covers = 0
 			let cover = await self.fetchCover(self.track.cover_url)
 			defer { cover.map { try? FileManager.default.removeItem(at: $0) } }
+			if old_file != nil, cover == nil, self.track.cover_url != nil {
+				throw ShellError(message: "Not replaced, because the album cover did not load")
+			}
 			try await self.saveTrack(self.track, from: audio, cover: cover, to: folder)
+			if let old_file, let new_file = self.saved_file {
+				let name = songFileName(artist: self.track.artist, title: self.track.title)
+				let target = try await self.replaceFile(old_file, with: new_file, name: name)
+				self.saved_file = target
+				self.status = "Replaced \(target.lastPathComponent)"
+			}
+			self.is_already_saved = false
 			if self.failed_covers > 0 {
 				self.status += ", no album cover"
 			}
 		}
+	}
+
+	// Parts have their own names, so the name of the whole song says nothing about them
+	private func savedSong(in folder: URL, ext: String) -> URL? {
+		let file = folder.appendingPathComponent("\(songFileName(artist: track.artist, title: track.title)).\(ext)")
+		return !track.split_parts && FileManager.default.fileExists(atPath: file.path) ? file : nil
+	}
+
+	private func findSavedSong(in folder: URL, ext: String) -> Bool {
+		guard let file = savedSong(in: folder, ext: ext) else {
+			return false
+		}
+		saved_file = file
+		is_already_saved = true
+		progress = nil
+		status = "Already saved: \(file.lastPathComponent)"
+		return true
 	}
 
 	var is_saving_list: Bool { progress != nil && list != nil }

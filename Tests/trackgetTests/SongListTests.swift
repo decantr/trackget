@@ -515,8 +515,85 @@ struct ListDownloadTests {
 		apple.failing_covers = 1
 		await download()
 		#expect(model.status == "Saved Editors - One (feat. Guest).mp3, no album cover")
+		await replace()
+		#expect(model.status == "Replaced Editors - One (feat. Guest).mp3")
+	}
+
+	private func replace() async {
+		await model.download(to: folder, format: .mp3, remove_non_music: false, replaces_file: true)
+	}
+
+	@Test func singleSongIsSavedOnceAndReplacedWhenAsked() async throws {
+		let name = "Editors - One (feat. Guest).mp3"
+		await lookUp("https://a.example/One")
 		await download()
-		#expect(model.status.hasSuffix(".mp3"))
+		#expect(!model.is_already_saved)
+		await download()
+		#expect(fake.downloads == ["One"])
+		#expect(model.is_already_saved)
+		#expect(model.status == "Already saved: \(name)")
+		#expect(model.saved_file?.lastPathComponent == name)
+
+		var replaced: [String] = []
+		model.file_replaced = { old_file, new_file in replaced = [old_file.lastPathComponent, new_file.lastPathComponent] }
+		model.track.album = "Other"
+		#expect(model.is_already_saved)
+		await replace()
+		#expect(apple.trashed == [name])
+		#expect(replaced == [name, name])
+		#expect(try files() == [name])
+		#expect(model.saved_file?.lastPathComponent == name)
+		#expect(!model.is_already_saved)
+		let file = try #require(model.saved_file)
+		#expect(try await readAudioInfo(file).tags["album"] == "Other")
+	}
+
+	@Test(arguments: ["cover", "trash", "audio"])
+	func failedReplaceOfSingleSongKeepsTheOldFile(problem: String) async throws {
+		await lookUp("https://a.example/One")
+		await download()
+		await download()
+		let old_files = try contents()
+		apple.failing_covers = problem == "cover" ? 1 : 0
+		apple.trash_fails = problem == "trash"
+		fake.is_corrupt = problem == "audio"
+		await replace()
+		#expect(try contents() == old_files)
+		#expect(apple.trashed.isEmpty)
+		#expect(model.is_already_saved)
+	}
+
+	@Test func singleSongChecksTheTypeOfTheDownload() async throws {
+		await lookUp("https://a.example/One")
+		await download()
+		await model.download(to: folder, format: .m4a, remove_non_music: false)
+		#expect(fake.downloads == ["One", "One"])
+		#expect(model.is_already_saved)
+		#expect(model.progress == nil)
+		#expect(try files() == ["Editors - One (feat. Guest).mp3"])
+	}
+
+	@Test(arguments: ["title", "artist", "split", "url", "folder"])
+	func changedSongIsNotAlreadySaved(change: String) async {
+		await lookUp("https://a.example/One")
+		model.is_already_saved = true
+		switch change {
+		case "title": model.track.title = "Other"
+		case "artist": model.track.artist = "Other"
+		case "split": model.track.split_parts = true
+		case "url": model.url = "https://a.example/Two"
+		default: model.checkSkippedAgain()
+		}
+		#expect(!model.is_already_saved)
+	}
+
+	@Test func splitSongIgnoresTheFileOfTheWholeSong() async throws {
+		await lookUp("https://a.example/One")
+		await download()
+		model.track.setSplit(true)
+		model.track.parts = [Part(start_text: "0:00", title: "A", artist: "X"), Part(start_text: "0:01", title: "B", artist: "X")]
+		await download()
+		#expect(try files() == ["Editors - One (feat. Guest).mp3", "X - A.mp3", "X - B.mp3"])
 	}
 
 	@Test func stopStaysAfterTheWaitForApple() async {
